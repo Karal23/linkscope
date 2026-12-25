@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import accounts
+import notifications
 import tasks
 from dashboard import (
     LATENCY_KINDS, history, host_averages, latency_bars, record_summaries, resolve_viewer_peer, snapshot,
@@ -39,24 +40,24 @@ HISTORY_SLOT = 60_000
 HISTORY_HOT = 600_000
 HISTORY_HOT_LIMIT = 128
 CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'"
 )
 
 
 def body(env, limit=MAX_BODY):
     check(
-        env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() == "application/json", "需要 JSON 请求", 415
+        env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() == "application/json", "Send the request as JSON", 415
     )
     size = env.get("CONTENT_LENGTH", "")
     check(
-        size.isascii() and size.isdecimal() and len(size) < 8 and 0 < int(size) <= limit, "请求大小无效", 413
+        size.isascii() and size.isdecimal() and len(size) < 8 and 0 < int(size) <= limit, "Invalid request size", 413
     )
     try:
         data = json.loads(env["wsgi.input"].read(int(size)))
     except (ValueError, UnicodeError, RecursionError):
-        raise Invalid("JSON 格式无效")
-    return obj(data, "请求")
+        raise Invalid("Invalid JSON")
+    return obj(data, "request")
 
 
 def reply(status, data, headers=(), mime="application/json; charset=utf-8"):
@@ -91,7 +92,7 @@ def public_authority(origin):
         and u.netloc.isascii()
         and not any(c.isspace() for c in origin)
         and (u.port is None or u.port > 0),
-        "公网地址需为完整的 HTTPS 来源，例如 https://monitor.example.com",
+        "Enter a full HTTPS origin such as https://monitor.example.com",
     )
     host = host_address(u.hostname)
     authority = f"[{host}]" if ":" in host else host
@@ -100,7 +101,7 @@ def public_authority(origin):
 
 def bearer(env):
     value = env.get("HTTP_AUTHORIZATION", "")
-    check(value.startswith("Bearer ") and len(value) <= 256, "需要探针凭据", 401)
+    check(value.startswith("Bearer ") and len(value) <= 256, "Probe credentials required", 401)
     return value[7:]
 
 
@@ -202,7 +203,7 @@ class HistoryCache:
                 try:
                     self.warm_once(db)
                 except sqlite3.Error as err:
-                    print(f"历史预热失败，下一轮重试 {err}", flush=True)
+                    print(f"History cache refresh failed. Retrying on the next pass. {err}", flush=True)
                 stopped.wait(2)
 
 
@@ -210,6 +211,7 @@ class Application:
     def __init__(self, state, hosts, origin=None):
         self.state = state
         self.histories = HistoryCache(state)
+        self.notifications = notifications.Settings(state)
         self.hosts = hosts
         self.origin = origin
         self.files = {"/" + f.relative_to(ASSETS).as_posix(): f for f in ASSETS.rglob("*") if f.is_file()}
@@ -218,6 +220,7 @@ class Application:
                 "/": ASSETS / "index.html",
                 "/admin": ASSETS / "admin.html",
                 "/admin/": ASSETS / "admin.html",
+                "/admin/notifications": ASSETS / "notifications.html",
                 "/login": ASSETS / "login.html",
             }
         )
@@ -226,9 +229,9 @@ class Application:
             protected = db.execute("SELECT 1 FROM web_accounts WHERE role='admin'").fetchone()
             any_account = db.execute("SELECT 1 FROM web_accounts LIMIT 1").fetchone()
         if origin and not protected:
-            raise ValueError("先使用 backend/accounts.py 为 admin 设置密码")
+            raise ValueError("Set an admin password with backend/accounts.py first")
         if not origin and any_account:
-            raise ValueError("此状态目录已启用登录，请指定 --public-origin")
+            raise ValueError("Sign-in is enabled for this state directory. Specify --public-origin.")
 
     def __call__(self, env, start_response):
         try:
@@ -242,7 +245,7 @@ class Application:
         host = env.get("HTTP_HOST", "").lower()
         if self.origin:
             host = host.removesuffix(":443")
-        check(host in self.hosts, "站点地址不匹配", 403)
+        check(host in self.hosts, "Site address mismatch", 403)
         origin = self.origin or "http://" + host
         if not self.origin:
             check(
@@ -255,33 +258,33 @@ class Application:
                         "HTTP_X_FORWARDED_HOST",
                     )
                 ),
-                "远程访问请使用公网模式",
+                "Remote access requires public mode",
                 403,
             )
         method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
-        check(method in ("GET", "POST", "PUT"), "不支持此请求方法", 405)
+        check(method in ("GET", "POST", "PUT"), "Method not allowed", 405)
         try:
             query = parse_qs(env.get("QUERY_STRING", ""), max_num_fields=12)
         except ValueError:
-            raise Invalid("查询参数无效")
+            raise Invalid("Invalid query parameters")
 
         def param(key, default=""):
             return query.get(key, [default])[0]
 
         def same_origin():
-            check(env.get("HTTP_ORIGIN") == origin, "请求来源不匹配", 403)
+            check(env.get("HTTP_ORIGIN") == origin, "Request origin mismatch", 403)
 
         if method == "GET" and not path.startswith("/api/"):
             file = self.files.get(path)
-            check(file, "找不到页面", 404)
+            check(file, "Page not found", 404)
             if file.name == "login.html" and not self.origin:
                 return reply(303, b"", [("Location", "/")])
-            if self.origin and file.name == "admin.html":
+            if self.origin and file.name in ("admin.html", "notifications.html"):
                 with closing(connect(self.state)) as db:
                     role, _ = accounts.session(db, env.get("HTTP_COOKIE", ""))
                 if not role:
                     return reply(303, b"", [("Location", "/login?next=admin")])
-                check(role == "admin", "需要管理员权限", 403)
+                check(role == "admin", "Administrator access required", 403)
             return reply(
                 200, file.read_bytes(), mime=mimetypes.guess_type(str(file))[0] or "application/octet-stream"
             )
@@ -290,13 +293,13 @@ class Application:
             if not self.origin:
                 check(
                     not db.execute("SELECT 1 FROM web_accounts LIMIT 1").fetchone(),
-                    "此目录已启用登录，请以公网模式重启服务",
+                    "Sign-in is enabled for this directory. Restart the server in public mode.",
                     503,
                 )
             if (method, path) == ("GET", "/api/v1/tasks"):
                 token = bearer(env)
                 reporter, source = param("reporter"), param("source", "system")
-                check(not self.origin or source == "system", "公网服务仅接受实际探针", 403)
+                check(not self.origin or source == "system", "Public mode only accepts reports from system probes", 403)
                 authenticate(self.state, token, reporter)
                 db.execute("BEGIN")
                 return reply(200, task_plan(db, reporter, source, param("known")))
@@ -304,7 +307,7 @@ class Application:
                 token = bearer(env)
                 data = body(env)
                 check(
-                    not self.origin or data.get("source", "system") == "system", "公网服务仅接受实际探针", 403
+                    not self.origin or data.get("source", "system") == "system", "Public mode only accepts reports from system probes", 403
                 )
                 ingest(db, self.state, token, data)
                 if "host" in data and param("tasks") == "1":
@@ -320,19 +323,32 @@ class Application:
                 accounts.session(db, env.get("HTTP_COOKIE", "")) if self.origin else ("local", None)
             )
             if self.origin and (method, path) == ("POST", "/api/v1/logout"):
-                check(role, "请先登录", 401)
+                check(role, "Sign in first", 401)
                 same_origin()
                 db.execute("DELETE FROM web_sessions WHERE digest=?", (digest,))
                 return reply(200, {"ok": True}, [accounts.cookie_header("", 0)])
+            if path in ("/api/v1/notifications", "/api/v1/notifications/test"):
+                check(role, "Sign in as an administrator", 401)
+                check(role in ("local", "admin"), "Administrator access required", 403)
+                if method != "GET":
+                    same_origin()
+                    check(env.get("HTTP_X_LINKSCOPE_ADMIN") == "1", "Save changes from the administration page", 403)
+                if path.endswith("/test"):
+                    check(method == "POST", "Method not allowed", 405)
+                    return reply(202, {"id": notifications.test_message(db, self.notifications, self.origin)})
+                check(method in ("GET", "PUT"), "Method not allowed", 405)
+                if method == "PUT":
+                    self.notifications.save(body(env, 8192))
+                return reply(200, notifications.status(db, self.notifications), [("X-Linkscope-Access", role)])
             if path == "/api/v1/config":
-                check(role, "请先登录管理员账号", 401)
-                check(role in ("local", "admin"), "需要管理员权限", 403)
+                check(role, "Sign in as an administrator", 401)
+                check(role in ("local", "admin"), "Administrator access required", 403)
                 if method == "PUT":
                     same_origin()
-                    check(env.get("HTTP_X_LINKSCOPE_ADMIN") == "1", "请从管理页面保存", 403)
+                    check(env.get("HTTP_X_LINKSCOPE_ADMIN") == "1", "Save changes from the administration page", 403)
                     save_config(db, self.state, body(env))
                 else:
-                    check(method == "GET", "不支持此请求方法", 405)
+                    check(method == "GET", "Method not allowed", 405)
                     db.execute("BEGIN")
                 revision, cfg = config(db)
                 return reply(
@@ -348,9 +364,13 @@ class Application:
                     },
                     [("X-Linkscope-Access", role)],
                 )
-            check(method == "GET", "找不到接口", 404)
+            check(method == "GET", "Endpoint not found", 404)
             role = role or "viewer"
             db.execute("BEGIN")
+            if path == "/api/v1/health":
+                agents = {n["id"] for n in config(db)[1]["nodes"] if n["kind"] == "agent"}
+                stamps = [r["at"] for r in db.execute("SELECT id,at FROM latest WHERE kind='host'") if r["id"] in agents]
+                return reply(200, {"now": now_ms(), "agents": len(agents), "lastReport": max(stamps, default=None)})
             if path == "/api/v1/state":
                 payload = snapshot(db, viewer_key=self.viewer_key if role == "viewer" else None)
                 payload["accessRole"] = role
@@ -366,9 +386,11 @@ class Application:
                 return reply(200, payload)
             kind, key = param("kind"), param("id")
             if path == "/api/v1/versions":
-                check(kind in ("route", "link") and 0 < len(key) <= 40, "版本查询参数无效")
+                check(kind in ("route", "link") and 0 < len(key) <= 40, "Invalid version query")
                 return reply(200, tasks.versions(db, kind, key, config(db)[1]))
             if path == "/api/v1/history":
+                resolution = param("resolution")
+                dial = resolution == "dial"
                 span, end, version = (
                     param("minutes", "5"),
                     param("end", str(now_ms())),
@@ -382,29 +404,46 @@ class Application:
                         and len(version) < 16
                         and kind in ("link", "route", "summary")
                     ),
-                    "历史版本无效",
+                    "Invalid history version",
                 )
                 check(
                     kind in ("host", "link", "peer", "route", "reference", "summary")
                     and 0 < len(key) <= 160
-                    and span in ("5", "60", "1440")
+                    and (span in ("5", "60", "1440") or (dial and span == "10080"))
                     and end.isascii()
                     and end.isdecimal()
                     and len(end) <= 13,
-                    "历史查询参数无效",
+                    "Invalid history query",
                 )
+                step = param("step", None)
+                check(step is None or (dial and span == "1440" and step == "300"), "Invalid history step")
+                step_ms = int(step) * 1000 if step else None
                 if role == "viewer" and kind == "peer":
                     key = resolve_viewer_peer(db, key, self.viewer_key)
-                    check(key, "找不到接入记录", 404)
-                if param("resolution") == "averages":
-                    check(kind == "host" and span == "1440", "主机均值查询参数无效")
+                    check(key, "Access record not found", 404)
+                peer = param("peer", None) if dial else None
+                if dial:
+                    check(
+                        (span == "60" and kind != "host")
+                        or (span == "1440" and kind in ("link", "reference", "peer", "host"))
+                        or (span == "10080" and kind in ("link", "reference")),
+                        "Invalid time range for this dial",
+                    )
+                    check(kind == "summary" or not (peer or param("carrier")), "Only routes support entry selection")
+                    if peer:
+                        check(len(peer) <= 160 and not param("carrier"), "Invalid route entry")
+                        if role == "viewer":
+                            peer = resolve_viewer_peer(db, peer, self.viewer_key)
+                            check(peer, "Access record not found", 404)
+                if resolution == "averages" or (dial and kind == "host"):
+                    check(kind == "host" and span == "1440", "Invalid host averages query")
 
                     def averages(db, at):
-                        return host_averages(db, key, at)
+                        return host_averages(db, key, at, dial=dial, step_ms=step_ms)
 
-                    series = (config_revision(db), "averages", key)
+                    series = (config_revision(db), resolution, kind, key, step_ms)
                     return reply(200, self.histories.get(db, series, int(end), averages))
-                if param("resolution") == "bars":
+                if resolution == "bars" or dial:
                     carrier = param("carrier", None)
                     check(
                         kind in ("link", "peer", "reference", "route", "summary")
@@ -413,28 +452,32 @@ class Application:
                             carrier is None
                             or (kind == "summary" and re.fullmatch(r"[A-Za-z0-9_.:/-]{1,120}", carrier))
                         ),
-                        "历史柱状参数无效",
+                        "Invalid history bar query",
                     )
                     version_id = int(version) if version is not None else None
                     minutes = int(span)
 
                     def bars(db, at):
+                        if dial:
+                            return latency_bars(
+                                db, kind, key, at, minutes, version_id, carrier, dial=True, peer=peer, step_ms=step_ms
+                            )
                         return latency_bars(db, kind, key, at, minutes, version_id, carrier)
 
                     if minutes == 5:
                         # Rounds are placed against the true end, so this view is neither rounded nor shared.
                         return reply(200, bars(db, min(int(end), now_ms())))
-                    series = (config_revision(db), "bars", kind, key, minutes, version_id, carrier)
+                    series = (config_revision(db), resolution, kind, key, minutes, version_id, carrier, peer, step_ms)
                     archive = param("archive", None)
                     if archive is not None:
                         owner = re.fullmatch(r"(route|link)/([a-z][a-z0-9_-]{0,39})/([0-9]{1,15})", archive)
-                        check(owner, "历史归档参数无效")
+                        check(owner, "Invalid history archive query")
                         owner_kind, owner_id, owner_version = owner.groups()
                         row = db.execute(
                             "SELECT closed FROM task_history WHERE kind=? AND id=? AND version=?",
                             (owner_kind, owner_id, int(owner_version)),
                         ).fetchone()
-                        check(row, "此测量版本的历史已过期", 404)
+                        check(row, "History has expired for this measurement version", 404)
                         cutoff = tasks.archive_end(db, owner_kind, owner_id, int(owner_version), row[0], int(end))
                         return reply(200, self.histories.compute(db, (*series, "archive"), cutoff, bars))
                     return reply(200, self.histories.get(db, series, int(end), bars))
@@ -443,10 +486,10 @@ class Application:
                     rate_metric is None
                     or (rate_metric == "tcpLoss" and kind in ("link", "peer"))
                     or (rate_metric == "loss" and kind == "reference"),
-                    "历史比率指标无效",
+                    "Invalid history rate metric",
                 )
                 count = {"5": 61, "60": 121, "1440": 289}[span]
-                if kind == "summary" and span == "60" and param("resolution") == "trend":
+                if kind == "summary" and span == "60" and resolution == "trend":
                     count = 22
                 return reply(
                     200,
@@ -458,12 +501,12 @@ class Application:
                         int(span) * 60_000,
                         count,
                         int(version) if version is not None else None,
-                        raw=param("resolution", "") == "samples"
+                        raw=resolution == "samples"
                         and (span == "5" or (span == "60" and kind in LATENCY_KINDS)),
                         rate_metric=rate_metric,
                     ),
                 )
-            raise Invalid("找不到接口", 404)
+            raise Invalid("Endpoint not found", 404)
 
 
 class LocalServer(ThreadingMixIn, WSGIServer):
@@ -506,6 +549,7 @@ def serve(port, state, seed, origin=None):
         close = server.server_close
         address = f"http://localhost:{port}"
     stopped = threading.Event()
+    notifier = notifications.Engine(app.notifications, app.origin)
 
     def rollup():
         previous = {}
@@ -514,16 +558,19 @@ def serve(port, state, seed, origin=None):
             while not stopped.is_set():
                 try:
                     with db:
-                        record_summaries(db, previous)
+                        snap = record_summaries(db, previous)
+                        notifier.evaluate(db, snap)
                 except sqlite3.OperationalError as err:
-                    print(f"汇总失败，下一轮重试 {err}", flush=True)
+                    print(f"Summary update failed. Retrying on the next pass. {err}", flush=True)
                 stopped.wait(5)
 
     thread = threading.Thread(target=rollup, daemon=True)
     thread.start()
     warmer = threading.Thread(target=app.histories.warm, args=(stopped,), daemon=True)
     warmer.start()
-    print(f"Linkscope {address}/", flush=True)
+    sender = threading.Thread(target=notifications.Dispatcher(state, app.notifications).run, args=(stopped,), daemon=True)
+    sender.start()
+    print(f"EPICYCLE {address}/", flush=True)
     try:
         run()
     except KeyboardInterrupt:
@@ -533,6 +580,7 @@ def serve(port, state, seed, origin=None):
         close()
         thread.join()
         warmer.join()
+        sender.join()
 
 
 if __name__ == "__main__":
@@ -540,9 +588,9 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=4186)
     p.add_argument("--state", type=Path, default=ROOT / ".local-state")
     p.add_argument("--initial-config", type=Path)
-    p.add_argument("--public-origin", help="浏览器访问的 HTTPS 来源，启用公网鉴权")
+    p.add_argument("--public-origin", help="Public HTTPS origin used by browsers. Enables sign-in.")
     args = p.parse_args()
     try:
         serve(args.port, args.state, args.initial_config, args.public_origin)
     except (ValueError, ImportError) as err:
-        p.exit(1, f"启动失败 {err}\n")
+        p.exit(1, f"Startup failed. {err}\n")

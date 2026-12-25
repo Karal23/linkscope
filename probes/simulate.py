@@ -15,9 +15,9 @@ LINK_MS = {"gz-hk": 23, "sh-hk": 29, "hk-hk": 3, "hk-jp": 44, "la-sjc": 10}
 ROUTE_MS = {"hk-main": 47, "hk-backup": 51, "us-main": 195, "us-direct": 160, "jp-main": 95}
 # Documentation addresses and their example GeoIP results, included in client reports.
 PEERS = [
-    ("192.0.2.18", "浙江 · 杭州", "电信"),
-    ("2001:db8:32::54", "江苏 · 南京", "电信"),
-    ("203.0.113.71", "四川 · 成都", "移动"),
+    ("192.0.2.18", "Hangzhou", "China Telecom"),
+    ("2001:db8:32::54", "Nanjing", "China Telecom"),
+    ("203.0.113.71", "Chengdu", "China Mobile"),
 ]
 
 
@@ -75,11 +75,16 @@ def main():
                 down=down,
                 txBytes=tx,
                 rxBytes=rx,
+                procs=85 + 23 * scale + rng.randint(-2, 2),
+                tcp=12 + 9 * scale + rng.randint(-4, 4),
+                udp=4 + scale + rng.randint(-1, 1),
                 nic="eth0",
                 boot=(start - 40 * 86400) * 1000,
                 os="Debian 12",
-                processor="虚拟处理器",
+                kernel="6.1.0-31-amd64",
+                processor="Virtual CPU",
                 arch="x86_64",
+                virt="kvm",
                 cores=4,
                 version="local-reporter/1",
             )

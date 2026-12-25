@@ -1,32 +1,77 @@
 <!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#0b1015" />
-    <title>登录 · Linkscope</title>
-    <link rel="icon" href="/mark.svg" />
-    <script src="/theme.js"></script>
-    <link rel="stylesheet" href="/style.css" />
-    <link rel="stylesheet" href="/admin.css" />
-    <script src="/login.js" defer></script>
-  </head>
-  <body class="login-page">
-    <main class="login-panel">
-      <div class="brand"><img src="/mark.svg" width="34" height="34" alt="" />Linkscope</div>
-      <h1>登录网络面板</h1>
-      <form id="login-form" method="post" action="/api/v1/login">
-        <label class="field"
-          ><span>账号</span
-          ><input name="role" required autocomplete="username" autocapitalize="none" spellcheck="false"
-        /></label>
-        <label class="field"
-          ><span>密码</span
-          ><input name="password" type="password" maxlength="128" required autocomplete="current-password"
-        /></label>
-        <button class="save-button" type="submit">登录</button>
-        <p class="feedback error" id="login-error" role="status" hidden></p>
-      </form>
-    </main>
-  </body>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#080808">
+  <title>Sign in · EPICYCLE</title>
+  <link rel="icon" type="image/svg+xml" href="/mark.svg?v=0ff04b4f">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-180.png?v=0f521777">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="EPICYCLE">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/entry.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <button type="button" data-set-theme aria-label="Toggle paper mode">
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.5"/>
+      <path d="M8 1.5a6.5 6.5 0 0 0 0 13z" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
+  <main>
+    <div class="sheet">
+      <svg class="plate" aria-hidden="true" viewBox="0 0 987 610">
+        <path class="guides" d="M-990 0H1977M-990 610H1977M0 -990V1600M987 -990V1600M610 0V610M610 377H987M754 377V610M610 466H754M699 377V466M699 432H754M720 432V466M699 445H720"/>
+        <defs><path id="arc" pathLength="1" d="M0 610A610 610 0 0 1 610 0a377 377 0 0 1 377 377 233 233 0 0 1-233 233 144 144 0 0 1-144-144 89 89 0 0 1 89-89 55 55 0 0 1 55 55 34 34 0 0 1-34 34 21 21 0 0 1-21-21 13 13 0 0 1 13-13 8 8 0 0 1 8 8"/></defs>
+        <use class="spiral" href="#arc"/>
+        <use class="glint" href="#arc"/>
+        <g transform="translate(305 305)">
+          <circle class="halo" r="431"/>
+          <circle class="trace" r="259" pathLength="1" transform="rotate(-90)"/>
+          <circle class="trace inset" r="234" pathLength="1" transform="rotate(-90)"/>
+          <circle class="ticks" r="249"/>
+          <circle class="ticks fine" r="265"/>
+          <g class="hand"><circle cy="-259" r="3" fill="currentColor"/></g>
+        </g>
+        <g transform="translate(798.5 188.5)">
+          <circle class="halo" r="266.6"/>
+          <circle class="trace" r="151" pathLength="1"/>
+          <circle class="ticks inner" r="142"/>
+          <g class="rose">
+            <path class="trace" pathLength="1" d="M0 -110C5.5 -110 9.3 -86.6 7.7 -61.1S0.6 -13.1 6.5 -8.9 32 -16.8 55.8 -26.2 102.9 -39.2 104.6 -34 85.2 -17.9 60.5 -11.6 12.7 -3.5 10.5 3.4 25.9 25.3 42.1 44.9 69.1 85.8 64.7 89 43.4 75.5 29.7 54 7.2 11 0 11 -16.1 32.4 -29.7 54 -60.2 92.2 -64.7 89 -58.4 64.6 -42.1 44.9 -8.2 10.3 -10.5 3.4 -35.8 -5.3 -60.5 -11.6 -106.3 -28.8 -104.6 -34 -79.5 -35.6 -55.8 -26.2 -12.3 -4.7 -6.5 -8.9 -6.1 -35.7 -7.7 -61.1 -5.5 -110 0 -110Z"/>
+          </g>
+          <circle r="2.1" fill="currentColor"/>
+        </g>
+        <g class="satellites">
+          <g transform="translate(870.5 493.5)">
+            <circle class="trace" r="93" pathLength="1"/>
+            <g class="orbit">
+              <circle class="trace" cx="-21" r="49" pathLength="1"/>
+              <circle class="trace" cx="29" r="36" pathLength="1"/>
+              <circle cx="-70" r="2.2" fill="currentColor"/>
+            </g>
+          </g>
+          <circle class="trace" cx="682" cy="538" r="57" pathLength="1"/>
+          <circle class="trace" cx="654.5" cy="421.5" r="35" pathLength="1"/>
+          <circle class="trace" cx="726.5" cy="404.5" r="21" pathLength="1"/>
+          <circle class="trace" cx="737" cy="449" r="13" pathLength="1"/>
+          <circle class="trace" cx="709.5" cy="455.5" r="8" pathLength="1"/>
+          <circle cx="720" cy="440" r="2" fill="currentColor"/>
+        </g>
+      </svg>
+      <section class="dial" aria-label="Sign in">
+        <h1><a class="brand" href="/"><img src="/mark.svg?v=0ff04b4f" width="36" height="36" alt="">EPICYCLE</a></h1>
+        <form id="login-form" method="post" action="/api/v1/login">
+          <label>Username<input name="role" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+          <label>Password<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label>
+          <button class="action" type="submit">Sign in</button>
+          <p id="login-error" role="status" hidden></p>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
 </html>

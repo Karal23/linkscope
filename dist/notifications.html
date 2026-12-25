@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#080808" />
+    <title>Notifications · EPICYCLE</title>
+    <link rel="icon" type="image/svg+xml" href="/mark.svg?v=0ff04b4f" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-180.png?v=0f521777" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/admin.css" />
+    <link rel="stylesheet" href="/notifications.css" />
+    <script src="/session.js" defer></script>
+    <script src="/glyphs.js" defer></script>
+    <script src="/notifications.js" defer></script>
+  </head>
+  <body class="admin-page notifications-page">
+    <main class="workspace admin-workspace">
+      <section class="topology-panel admin-panel" aria-labelledby="notifications-title">
+        <header class="board-head">
+          <div class="admin-crumb">
+            <a class="brand" href="/" title="Overview"><img src="/mark.svg?v=0ff04b4f" width="30" height="30" alt="" /><span>EPICYCLE</span></a>
+            <h1 id="notifications-title">Notifications</h1>
+          </div>
+          <div class="island admin-island" data-tone="idle" role="status" id="notification-status">
+            <div class="island-row"><span class="island-status"><i data-icon="bell"></i><span class="island-text">Loading</span></span></div>
+          </div>
+          <div class="board-actions">
+            <button type="button" class="icon-button look" data-set-theme aria-label="Toggle paper mode" title="Toggle paper mode">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25"/><path d="M6 .75a5.25 5.25 0 0 0 0 10.5z"/></svg>
+            </button>
+            <a class="control back-link" href="/admin" aria-label="Topology" title="Topology"><i data-icon="back"></i><span>Topology</span></a>
+          </div>
+        </header>
+        <div class="notification-scroll">
+          <form id="notification-form" class="notification-layout">
+            <fieldset id="notification-fields" disabled>
+              <section class="form-section channel-card">
+                <div class="notification-heading"><div class="channel-mark"><i data-icon="bell"></i></div><h2>Telegram</h2><label class="notify-switch"><input type="checkbox" name="enabled" aria-label="Enable Telegram" /><span></span></label></div>
+                <div class="field"><label for="bot-token">Bot token</label><input id="bot-token" name="token" type="password" autocomplete="new-password" spellcheck="false" placeholder="Enter bot token" /></div>
+                <div class="field-grid">
+                  <div class="field"><label for="chat-id">Chat ID</label><input id="chat-id" name="chatId" autocomplete="off" spellcheck="false" placeholder="User or group ID" /></div>
+                  <div class="field"><label for="topic-id">Topic ID <span class="hint">Optional</span></label><input id="topic-id" name="topicId" type="number" min="1" max="2147483647" placeholder="Main chat" /></div>
+                </div>
+                <div class="channel-actions"><button class="control" id="send-test" type="button"><i data-icon="direction"></i>Send test</button><span id="test-result" role="status"></span></div>
+                <div class="notification-divider"></div>
+                <div class="field"><label for="maintenance">Maintenance</label><select id="maintenance" name="maintenance"><option value="0">Off</option><option value="1">Mute for 1 hour</option><option value="8">Mute for 8 hours</option><option value="24">Mute for 24 hours</option></select></div>
+                <p class="hint" id="maintenance-hint">Only ongoing incidents are reported when maintenance ends.</p>
+                <div class="notification-divider"></div>
+                <div class="field"><label for="mute-link">Muted links</label><select id="mute-link"><option value="">Select a link to mute</option></select></div>
+                <div id="muted-links" class="muted-links"></div>
+                <p class="hint">Probes keep recording while muted.</p>
+              </section>
+              <section class="form-section rules-card">
+                <h3><i data-icon="settings"></i>Alert rules</h3>
+                <label class="notify-rule"><span><strong>Probe offline</strong><small>Clears after 30 seconds of steady heartbeats.</small></span><input type="checkbox" name="host" /></label>
+                <div class="field rule-value"><label for="offline-seconds">Offline for</label><div class="unit-input"><input id="offline-seconds" name="offlineSeconds" type="number" min="30" max="600" required /><span>s</span></div></div>
+                <label class="notify-rule"><span><strong>Link failure</strong><small>TCP uses consecutive failures. ICMP ingress uses packet loss.</small></span><input type="checkbox" name="link" /></label>
+                <div class="field-grid rule-values">
+                  <div class="field"><label for="failure-rounds">Failed rounds</label><div class="unit-input"><input id="failure-rounds" name="failureRounds" type="number" min="2" max="10" required /><span>×</span></div></div>
+                  <div class="field"><label for="recovery-rounds">Healthy rounds</label><div class="unit-input"><input id="recovery-rounds" name="recoveryRounds" type="number" min="2" max="10" required /><span>×</span></div></div>
+                </div>
+                <label class="notify-rule"><span><strong>High latency</strong><small>Measured against the baseline. Clears after 60 seconds of recovery.</small></span><input type="checkbox" name="latency" /></label>
+                <div class="field rule-value"><label for="latency-seconds">Elevated for</label><div class="unit-input"><input id="latency-seconds" name="latencySeconds" type="number" min="60" max="1800" required /><span>s</span></div></div>
+                <label class="notify-rule"><span><strong>Missing readings</strong><small>Reports missing results while the probe is online.</small></span><input type="checkbox" name="missing" /></label>
+                <div class="field rule-value"><label for="missing-seconds">No data for</label><div class="unit-input"><input id="missing-seconds" name="missingSeconds" type="number" min="60" max="900" required /><span>s</span></div></div>
+                <label class="notify-rule"><span><strong>Traffic quota</strong><small>Alerts at 20%, 10% and 5% remaining per cycle.</small></span><input type="checkbox" name="quota" /></label>
+              </section>
+            </fieldset>
+            <div class="notification-save"><p id="save-state" role="status">Loading settings</p><button type="button" class="ghost-button" id="reload-notifications" hidden>Reload</button><button type="submit" class="save-button" id="save-notifications" disabled>Save</button></div>
+          </form>
+          <aside class="notification-activity">
+            <section class="form-section"><h3><i data-icon="activity"></i>Open incidents <span class="aside" id="active-count">0</span></h3><div id="active-incidents" class="notification-list"><p class="notification-empty">Loading</p></div></section>
+            <section class="form-section"><h3><i data-icon="direction"></i>Recent alerts <span class="aside">30 days</span></h3><div id="delivery-history" class="notification-list"><p class="notification-empty">No deliveries yet</p></div></section>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,72 +1,91 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1015" />
-    <title>拓扑管理 · Linkscope</title>
-    <link rel="icon" href="/mark.svg" />
+    <meta name="theme-color" content="#080808" />
+    <title>Topology · EPICYCLE</title>
+    <link rel="icon" type="image/svg+xml" href="/mark.svg?v=0ff04b4f" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-180.png?v=0f521777" />
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/admin.css" />
     <script src="/session.js" defer></script>
     <script src="/flags.js" defer></script>
     <script src="/glyphs.js" defer></script>
+    <script src="/sigil.js" defer></script>
+    <script src="/motion.js" defer></script>
     <script src="/admin.js" defer></script>
   </head>
   <body class="admin-page">
     <main class="workspace admin-workspace">
       <section class="topology-panel admin-panel" aria-labelledby="admin-title">
         <header class="board-head">
-          <a class="brand" href="/" title="返回拓扑"
-            ><img src="/mark.svg" width="36" height="36" alt="" /><span>Linkscope</span></a
-          >
-          <div class="board-identity">
-            <h1 id="admin-title">拓扑管理</h1>
-            <div class="board-meta" id="admin-meta"><span>正在读取配置</span></div>
+          <div class="admin-crumb">
+            <a class="brand" href="/" title="Overview"><img src="/mark.svg?v=0ff04b4f" width="30" height="30" alt="" /><span>EPICYCLE</span></a>
+            <h1 id="admin-title">Topology</h1>
+          </div>
+          <div class="island admin-island" id="admin-meta" data-tone="idle" role="status">
+            <div class="island-row"><span class="island-status"><span class="island-text">Loading configuration</span></span></div>
           </div>
           <div class="board-actions">
-            <div class="theme-switch" role="group" aria-label="主题">
-              <button type="button" data-set-theme="light" aria-label="日间主题" title="日间主题">
-                <i data-icon="sun"></i>
-              </button>
-              <button type="button" data-set-theme="dark" aria-label="夜间主题" title="夜间主题">
-                <i data-icon="moon"></i>
-              </button>
-            </div>
-            <a class="control back-link" href="/"><i data-icon="back"></i><span>返回拓扑</span></a>
-            <button class="control" id="sign-out" type="button" hidden>退出</button>
+            <a class="control back-link" href="/admin/notifications" aria-label="Notifications" title="Notifications"><i data-icon="bell"></i><span>Notifications</span></a>
+            <button class="icon-button palette-open" id="palette-open" type="button" aria-haspopup="dialog" aria-label="Search and commands" title="Search and commands">
+              <i data-icon="search"></i>
+            </button>
+            <button type="button" class="icon-button look" data-set-theme aria-label="Toggle paper mode" title="Toggle paper mode">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.25"/><path d="M6 .75a5.25 5.25 0 0 0 0 10.5z"/></svg>
+            </button>
+            <a class="control back-link" href="/" aria-label="Overview" title="Overview"><i data-icon="back"></i><span>Overview</span></a>
+            <button class="control" id="sign-out" type="button" hidden>Sign out</button>
           </div>
         </header>
         <div class="admin-shell">
-          <aside class="inventory" aria-label="配置列表">
-            <div class="category-switch" id="categories" role="tablist" aria-label="配置类别"></div>
-            <button class="control add-item" id="add-item" type="button" aria-describedby="add-hint" disabled>
-              <i data-icon="plus"></i><span id="add-label">新建节点</span>
-            </button>
+          <aside class="inventory" aria-label="Inventory">
+            <div class="category-switch" id="categories" role="tablist" aria-label="Categories"></div>
+            <div class="inventory-tools">
+              <label class="search"
+                ><i data-icon="search"></i><input id="inventory-filter" type="search" placeholder="Filter" aria-label="Filter inventory" autocomplete="off" spellcheck="false"
+              /></label>
+              <button class="add-item" id="add-item" type="button" aria-describedby="add-hint" disabled>
+                <i data-icon="plus"></i><span id="add-label">New node</span>
+              </button>
+            </div>
             <p class="hint" id="add-hint" hidden></p>
             <div class="inventory-list" id="inventory-list" role="list"></div>
           </aside>
-          <section class="editor" id="editor" aria-label="编辑"></section>
+          <section class="editor" id="editor" aria-label="Editor"></section>
+          <div class="save-bar" id="save-bar" hidden>
+            <span class="save-dot" aria-hidden="true"></span>
+            <p id="save-note" role="status"></p>
+            <span class="save-what" id="save-what"></span>
+            <button class="control" id="reload-config" type="button" hidden>Reload</button>
+            <button class="ghost-button" id="discard" type="button">Discard</button>
+            <button class="save-button" id="save" type="button">Save</button>
+          </div>
         </div>
       </section>
     </main>
-    <div class="save-bar" id="save-bar" hidden>
-      <p id="save-note" role="status"></p>
-      <button class="control" id="reload-config" type="button" hidden>载入最新配置</button>
-      <button class="control" id="discard" type="button">放弃</button>
-      <button class="save-button" id="save" type="button">保存</button>
-    </div>
-    <p class="toast" id="toast" role="status" hidden></p>
+    <div class="toast-stack" id="toasts" aria-live="polite"></div>
     <dialog class="confirm" id="confirm" aria-labelledby="confirm-title">
       <form method="dialog">
         <h2 id="confirm-title"></h2>
         <div id="confirm-body"></div>
         <div class="confirm-actions">
-          <button class="control" value="cancel" id="confirm-cancel">取消</button>
-          <button class="save-button" value="ok" id="confirm-ok">确定</button>
+          <button class="ghost-button" value="cancel" id="confirm-cancel">Cancel</button>
+          <button class="save-button" value="ok" id="confirm-ok">Confirm</button>
         </div>
       </form>
+    </dialog>
+    <dialog class="palette" id="palette" aria-label="Search and commands">
+      <div class="palette-box">
+        <div class="pal-in">
+          <i data-icon="search"></i>
+          <input id="palette-input" type="text" placeholder="Find a node, link or route" aria-label="Search" autocomplete="off" spellcheck="false" />
+          <button class="icon-button" id="palette-close" type="button" aria-label="Close search"><i data-icon="close"></i></button>
+        </div>
+        <div class="pal-body" id="palette-list"></div>
+      </div>
     </dialog>
   </body>
 </html>

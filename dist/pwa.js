@@ -9,8 +9,8 @@
     if (snapshot && Number.isFinite(snapshot.at)) {
       const time = document.querySelector('#snapshot-time');
       time.dateTime = new Date(snapshot.at).toISOString();
-      time.textContent = new Intl.DateTimeFormat('zh-CN', {
-        timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      time.textContent = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Shanghai', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
         second: '2-digit', hourCycle: 'h23',
       }).format(snapshot.at) + ' UTC+8';
       document.querySelector('#snapshot-online').textContent = (snapshot.online ?? '—') + ' / ' + (snapshot.total ?? '—');
@@ -80,13 +80,16 @@
   }
   syncInstall();
   standalone.addEventListener('change', syncInstall);
-  document.querySelector('#phone-menu-open').addEventListener('click', () => menu.showModal());
+  document.querySelector('#phone-menu-open').addEventListener('click', () => {
+    menu.showModal();
+    // WebKit selects the first button even when the menu opens from a tap.
+    menu.querySelector(':focus')?.blur();
+  });
   document.querySelector('#phone-menu-close').addEventListener('click', () => menu.close());
-  document.querySelector('#phone-sign-out').addEventListener('click', () => document.querySelector('#sign-out').click());
   menu.addEventListener('click', (event) => {
     if (event.target !== menu) return;
     const r = menu.getBoundingClientRect();
-    if (event.clientY < r.top || event.clientX < r.left || event.clientX > r.right) menu.close();
+    if (event.clientY < r.top || event.clientY > r.bottom || event.clientX < r.left || event.clientX > r.right) menu.close();
   });
   window.addEventListener('beforeinstallprompt', (e) => {
     // Desktop keeps the browser's normal installation UI.
@@ -105,11 +108,13 @@
       try { await prompt.prompt(); return; } catch { /* Show the browser's manual path. */ }
     }
     const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    help.textContent = apple ? '在 Safari 中点「分享」→「添加到主屏幕」，然后点「添加」。'
-      : '在浏览器菜单中选择「安装应用」或「添加到主屏幕」。';
+    help.textContent = apple ? 'In Safari, tap Share, then Add to Home Screen.'
+      : 'Choose Install app or Add to Home screen from your browser menu.';
     help.hidden = false;
   });
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+    }, { once: true });
   }
 })();

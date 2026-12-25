@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 import tasks
 from dashboard import LATENCY_FRESH, history, host_averages, latency_bars, latency_baseline, record_summaries, snapshot
 from store import (
+    DAY,
     FRESH,
     GIB,
     Invalid,
@@ -50,6 +51,54 @@ class ReportTests(unittest.TestCase):
                     write_sample(db, "summary", "test@1", start + i * 300_000 + j * 5000, {"segmentSum": 40})
             self.assertIsNone(latency_baseline(db, "summary", "test@1", start + 330_000, "$.segmentSum"))
             self.assertEqual(latency_baseline(db, "summary", "test@1", self.at, "$.segmentSum"), 40)
+
+    def test_dial_bands_separate_missing_failed_and_slow_rounds_by_version(self):
+        with closing(connect(self.state)) as db, db:
+            version = tasks.mesh(config(db)[1])["links"]["hk-hk"]["version"]
+            key = tasks.series_id("hk-hk", version)
+            write_sample(db, "link", key, self.at - 6 * DAY, {"latency": 42})
+            write_sample(db, "link", key, self.at - 600_000, {"latency": None, "packetLoss": 100})
+            for i in range(20):
+                write_sample(db, "link", key, self.at - (19-i)*30_000, {"latency": i, "packetLoss": i*2})
+            write_sample(db, "link", tasks.series_id("hk-hk", version+1), self.at, {"latency": 999})
+            day = latency_bars(db, "link", "hk-hk", self.at, 1440, dial=True)
+            week = latency_bars(db, "link", "hk-hk", self.at, 10080, dial=True)
+            self.assertEqual((len(day["points"]), len(week["points"]), week["step"]), (144, 1008, 600_000))
+            gap, failed, mixed = day["points"][-3:]
+            self.assertEqual((gap["status"], gap["n"], gap["p95"], gap["loss"]), ("gap", 0, None, None))
+            self.assertEqual((failed["status"], failed["n"], failed["p50"], failed["loss"]), ("rose", 1, None, 100))
+            self.assertEqual((mixed["p50"], mixed["p95"], mixed["max"]), (9.5, 18, 19))
+            self.assertEqual((mixed["loss"], mixed["lossSamples"]), (19, 20))
+            self.assertEqual((day["stats"]["max"], week["stats"]["max"]), (19, 42))
+            self.assertEqual(day["points"], week["points"][-144:])
+
+    def test_dial_route_joins_only_a_recent_peer_at_each_rollup(self):
+        with closing(connect(self.state)) as db, db:
+            route = tasks.mesh(config(db)[1])["routes"]["hk-main"]
+            key, peer = tasks.series_id(route["id"], route["version"]), "peer-192.0.2.36-gz"
+            write_sample(db, "peer", peer, self.at - 120_000, {"latency": 11})
+            write_sample(db, "peer", peer, self.at - 5_000, {"latency": 21})
+            for ago, total in [(130_000, 1), (110_000, 20), (70_000, 2), (1000, 30)]:
+                write_sample(db, "summary", key, self.at - ago, {"segmentSum": total})
+            points = latency_bars(db, "summary", route["id"], self.at, 60, dial=True, peer=peer)["points"]
+            # Both the rollup before the first access sample and the one after it went stale are gaps.
+            self.assertEqual([(p["n"], p["p50"]) for p in points if p["n"]], [(1, 31), (1, 51)])
+            # Match the whole entry ID even when another ID ends in "-gz".
+            for entry, count in (("gz", 1), ("hk-gz", 0)):
+                peer = "peer-access.home-lab-2001:db8::1-" + entry
+                write_sample(db, "peer", peer, self.at - 5_000, {"latency": 22})
+                dial = latency_bars(db, "summary", route["id"], self.at, 60, dial=True, peer=peer)
+                self.assertEqual(dial["stats"]["n"], count)
+
+    def test_weekly_retention_applies_only_to_links_and_references(self):
+        with closing(connect(self.state)) as db, db, patch("dashboard.now_ms", return_value=self.at):
+            for kind in ("host", "host:system", "summary", "route", "link", "reference", "peer", "access"):
+                for days in (2, 8):
+                    write_sample(db, kind, "expired", self.at - days * DAY, {}, historical=True)
+            db.commit()
+            record_summaries(db, {})
+            kept = [tuple(r) for r in db.execute("SELECT kind,at FROM samples WHERE id='expired' ORDER BY kind")]
+            self.assertEqual(kept, [(kind, self.at - 2 * DAY) for kind in ("link", "reference")])
 
     def test_route_bars_follow_selected_carrier_and_shared_tail(self):
         with closing(connect(self.state)) as db, db:
@@ -231,20 +280,31 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(state(self.at + 30_000, 75.0), ("degraded", True, 1))
 
     def test_max_uses_period_totals_and_rolls_at_the_utc_billing_day(self):
-        n = {"id": "hk-relay", "direction": "max", "resetDay": 31}
         at = int(datetime(2026, 2, 27, 23, 59, 50, tzinfo=timezone.utc).timestamp() * 1000)
         self.assertNotEqual(billing_period(at, 31), billing_period(at + 10_000, 31))
         with closing(connect(self.state)) as db, db:
-            db.execute("UPDATE meter SET used=0 WHERE id='hk-relay'")
+            revision, cfg = config(db)
+            n = next(n for n in cfg["nodes"] if n["id"] == "hk-relay")
+            n.update(direction="max", resetDay=31, usedGiB=0)
+            save_config(db, self.state, dict(**cfg, revision=revision))
 
             def read(t, tx, rx):
                 meter_update(db, n, dict(txBytes=tx, rxBytes=rx, boot=1, nic="eth0"), at + t)
                 return db.execute("SELECT used FROM meter WHERE id='hk-relay'").fetchone()[0]
 
+            def totals(t):
+                node = next(n for n in snapshot(db, at + t)["nodes"] if n["id"] == "hk-relay")
+                return node["billingDownBytes"], node["billingUpBytes"]
+
+            self.assertEqual(totals(0), (None, None))
             self.assertEqual(read(0, 1000, 2000), 0)
+            self.assertEqual(totals(0), (0, 0))
             self.assertEqual(read(4000, 1040, 2010), 40)
             self.assertEqual(read(8000, 1045, 2060), 60)
+            self.assertEqual(totals(8000), (60, 45))
+            self.assertEqual(totals(10_000), (None, None))
             self.assertEqual(read(12000, 1050, 2061), 5)
+            self.assertEqual(totals(12000), (1, 5))
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -283,6 +343,26 @@ class ReportTests(unittest.TestCase):
         with closing(connect(self.state)) as db:
             return snapshot(db, self.at + offset)
 
+    def test_kernel_and_virtualization_are_optional_host_fields(self):
+        for t, metadata in enumerate(({}, {"kernel": "6.1.0-31-amd64", "virt": "kvm"})):
+            self.send("hk-relay", t, host={"arch": "x86_64", **metadata})
+            host = next(n["host"] for n in self.current()["nodes"] if n["id"] == "hk-relay")
+            for field in ("kernel", "virt"):
+                self.assertEqual(host[field], metadata.get(field))
+        for field in ("kernel", "virt"):
+            with self.assertRaises(Invalid):
+                self.send("hk-relay", 2, host={field: 123})
+
+    def test_host_activity_counts_are_optional_nonnegative_integers(self):
+        for t, counts in enumerate(({}, dict(procs=131, tcp=42, udp=0), dict(procs=130, tcp=None))):
+            self.send("hk-relay", t, host={"cpu": 12, **counts})
+            node = next(n for n in self.current()["nodes"] if n["id"] == "hk-relay")
+            for key in ("procs", "tcp", "udp"):
+                self.assertEqual(node["reading"][key], counts.get(key))
+        for key, invalid in (("procs", -1), ("tcp", 1.5), ("udp", True)):
+            with self.assertRaises(Invalid):
+                self.send("hk-relay", 3, host={key: invalid})
+
     def test_quota_deltas_retries_boot_and_calibration(self):
         host = {"boot": 1, "nic": "eth0", "txBytes": GIB, "rxBytes": 2 * GIB}
         self.send("hk-relay", 0, host=host)
@@ -295,12 +375,13 @@ class ReportTests(unittest.TestCase):
         def remaining():
             return next(n["remaining"] for n in self.current()["nodes"] if n["id"] == "hk-relay")
 
-        remaining_after_transfer = 1024 - 256 - 3
-        self.assertEqual(remaining(), remaining_after_transfer)
+        self.assertEqual(remaining(), 1024 - 256 - 3)
+        reported = next(n for n in self.current()["nodes"] if n["id"] == "hk-relay")
+        self.assertEqual((reported["billingDownBytes"], reported["billingUpBytes"]), (2 * GIB, GIB))
         init(self.state, None)
-        self.assertEqual(remaining(), remaining_after_transfer)
+        self.assertEqual(remaining(), 1024 - 256 - 3)
         self.send("hk-relay", 2, host={**host, "boot": 2, "txBytes": GIB, "rxBytes": 0})
-        self.assertEqual(remaining(), remaining_after_transfer - 1)
+        self.assertEqual(remaining(), 1024 - 256 - 4)
         with closing(connect(self.state)) as db, db:
             rev, cfg = config(db)
             node = next(n for n in cfg["nodes"] if n["id"] == "hk-relay")
@@ -329,10 +410,10 @@ class ReportTests(unittest.TestCase):
             remaining = next(n["remaining"] for n in snapshot(db)["nodes"] if n["id"] == "jp")
             self.assertEqual(remaining, 120)
             host["direction"] = "single"
-            with self.assertRaisesRegex(Invalid, "计费方向"):
+            with self.assertRaisesRegex(Invalid, "billing direction"):
                 save_config(db, self.state, dict(**cfg, revision=rev))
             host.update(direction="both", quotaGiB=100)
-            with self.assertRaisesRegex(Invalid, "不能同时"):
+            with self.assertRaisesRegex(Invalid, "cannot have a traffic cap"):
                 save_config(db, self.state, dict(**cfg, revision=rev))
 
     @patch.dict(os.environ, {"LINKSCOPE_ROUTE_TESTS": "1"})
@@ -358,7 +439,7 @@ class ReportTests(unittest.TestCase):
             tuple(route[k] for k in ("delay", "success", "upload", "measured", "segments", "faults")),
         )
         self.assertEqual(snap["summaries"]["jp-main"]["upload"], 3)
-        self.assertEqual(next(n for n in snap["nodes"] if n.get("sourceIp"))["place"], "地区未知")
+        self.assertEqual(next(n for n in snap["nodes"] if n.get("sourceIp"))["place"], "Unknown location")
         self.assertIsNone(snap["summaries"]["hk-backup"]["delay"])
         between = self.current(30_000)
         self.assertEqual(between["summaries"]["us-main"]["delay"], 183.5)
@@ -403,7 +484,7 @@ class ReportTests(unittest.TestCase):
         old_result = {"jp-main": {"status": "ok", "latency": 350}}
         with patch.dict(os.environ, {"LINKSCOPE_ROUTE_TESTS": "1"}):
             self.send("client", 0, routes=old_result)
-        with self.assertRaisesRegex(Invalid, "整线测试已关闭"):
+        with self.assertRaisesRegex(Invalid, "Route testing is disabled"):
             self.send("client", 1, routes=old_result)
         with closing(connect(self.state)) as db, db:
             cfg = config(db)[1]

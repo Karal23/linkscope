@@ -3,6 +3,8 @@
 import json
 import os
 
+ZHEJIANG_CARRIERS = {"zj-ct": "Telecom", "zj-cu": "Unicom"}
+
 
 def route_tests_enabled():
     return os.environ.get("LINKSCOPE_ROUTE_TESTS") == "1"
@@ -12,10 +14,8 @@ def fixed_ingresses():
     if os.environ.get("LINKSCOPE_FIXED_INGRESS") != "zhejiang":
         return {}
     return {
-        f"zj-{code}": dict(
-            region="浙江", provider=carrier, mode="ICMP", host=f"zj-{code}-v4.ip.zstaticcdn.com"
-        )
-        for code, carrier in (("ct", "电信"), ("cu", "联通"))
+        key: dict(region="Zhejiang", provider=provider, mode="ICMP", host=f"{key}-v4.ip.zstaticcdn.com")
+        for key, provider in ZHEJIANG_CARRIERS.items()
     }
 
 
@@ -312,8 +312,8 @@ def versions(db, kind, key, cfg):
             ).fetchone()
             estimates = json.loads(sample[0]) if sample and sample[0] else {}
             r["references"] = [
-                dict(id=ref, region="浙江", provider=provider)
-                for code, provider in (("ct", "电信"), ("cu", "联通"))
-                if (ref := f"{r['entry']}/zj-{code}-icmp") in estimates
+                dict(id=ref, region="Zhejiang", provider=provider)
+                for key, provider in ZHEJIANG_CARRIERS.items()
+                if (ref := f"{r['entry']}/{key}-icmp") in estimates
             ]
     return rows

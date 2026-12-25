@@ -1,0 +1,188 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 300;
+  src: url("fonts/jetbrains-mono-latin-300-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 300;
+  src: url("fonts/jetbrains-mono-greek-300-normal.woff2") format("woff2");
+  unicode-range: U+0370-03FF;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+:root {
+  --ground: #080808;
+  --ink: #ecebe6;
+  color-scheme: dark;
+}
+:root.paper {
+  --ground: #f1efea;
+  --ink: #161614;
+  color-scheme: light;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 300 12px/1 "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus { outline: none; }
+#sheet {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: min(132vw, 320px);
+  touch-action: manipulation;
+  user-select: none;
+}
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+text {
+  fill: currentColor;
+  stroke: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-variant-numeric: tabular-nums;
+}
+textPath[href="#brand"], textPath[href="#identity"] { font-weight: 400; }
+.solid { fill: currentColor; stroke: none; }
+.hollow { fill: var(--ground); }
+.hit { fill: transparent; stroke: none; }
+.wire { stroke: transparent; stroke-width: 16px; }
+[role="button"], [data-route], [data-dial] { cursor: pointer; }
+[data-reading]:hover { filter: brightness(1.35); }
+.nib { opacity: 0; pointer-events: none; }
+#history { cursor: crosshair; }
+#theme {
+  position: fixed;
+  right: max(2px, env(safe-area-inset-right));
+  top: max(2px, env(safe-area-inset-top));
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: .44;
+  cursor: pointer;
+}
+#theme:hover { opacity: 1; }
+#theme svg { width: 13px; }
+.paper #theme svg { transform: rotate(180deg); }
+#pen, #labels { position: absolute; top: 0; left: 0; pointer-events: none; }
+#note, #current, #corners { pointer-events: none; }
+.covered text, .inspecting .speed, .inspecting .pivot, .inspecting #renewals.small #due + text,
+.inspecting :is(#hour2, #ms2, #netHour0, #netHour2, #rates, #pingTop, #ping, #processCount, #golden) + text { opacity: 0; }
+.muted { opacity: .28; }
+#pointer, .echo { pointer-events: none; }
+.port.current .chord { stroke-width: 2.2px; }
+#topology[aria-hidden] { pointer-events: none; }
+#topology:has(.arm.muted) .selected .live { opacity: 1; stroke-width: 1.12px; }
+#topology:has(.arm.muted) .selected .normal { opacity: .3; }
+#topology:has(.arm.muted) .selected.missing .live { opacity: 0; }
+#topology:has(.arm.muted) .trace { opacity: .12; }
+.glint { pointer-events: none; }
+.current .chord { opacity: .85; }
+.selected .chord { opacity: .98; stroke-width: 1.05px; }
+#compare .channel:not(.current,.selected) { opacity: .6; }
+#compare .channel:not(.current) .handoff { opacity: 0; }
+#compare .current .chord { stroke-width: 1.15px; }
+#history .series.selected .median { opacity: 1; }
+#probes .channel:not(.current,.selected) { opacity: .38; }
+#note .time, #caption + text, #due + text, textPath[href="#brand"], #detail text { paint-order: stroke; stroke: var(--ground); stroke-width: 3px; }
+#note text, #corners text, [data-print] text { white-space: pre; }
+#note .compact text { paint-order: stroke; stroke: var(--ground); stroke-width: .24em; }
+@media (prefers-reduced-motion: no-preference) {
+  #pen, #topology, .spin, .counter { will-change: transform; }
+  .channel, .chord, .series, .trace { transition: opacity .45s; }
+  #corners text, .speed, :is(#brand, #identity, #hour2, #ms2, #netHour0, #netHour2, #rates, #pingTop, #ping, #processCount, #golden) + text { transition: opacity .16s; }
+  .live, .range { transition: r .28s ease-out, stroke-width .28s ease-out; }
+  .port .chord { transition: opacity .75s, stroke-width .75s; }
+  #overview :is(#ports, #current, #dayGrid, #tracks, #samples, #renewals, #contours, #hour) {
+    --lead: var(--opening-lead, 0s);
+  }
+  .draw, .appear {
+    --delay: max(0s, var(--start, 0s) - var(--lead, 0s));
+  }
+  .draw {
+    stroke-dasharray: 1;
+    animation: trace var(--time, 1.4s) cubic-bezier(.36,0,.32,1) var(--delay) both;
+  }
+  .appear { animation: appear .62s ease-out var(--delay) both; }
+  .spiral { animation: trace 2.5s linear .45s both; }
+  .stream { opacity: 0; }
+  .eye { animation: breathe 4.5s ease-in-out 2.95s infinite both; }
+  .today { animation: breathe 3.6s ease-in-out 2.7s infinite both; }
+  .seeds circle {
+    animation: sprout .15s ease-out var(--start) backwards;
+    transition: cx .45s ease-in-out, cy .45s ease-in-out;
+  }
+  .next-due { animation: breathe 3s ease-in-out infinite; }
+  .spin { animation: turn 600s linear infinite reverse; }
+  .counter { animation: turn 240s linear infinite; }
+  .compass { animation: compass var(--time) cubic-bezier(.36,0,.32,1) var(--start) both; }
+}
+@keyframes trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes breathe {
+  0%, 100% { opacity: .33; }
+  50% { opacity: .86; }
+}
+@keyframes sprout { from { r: 0; opacity: 0; } }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes compass {
+  from { transform: rotate(0); opacity: 0; }
+  10%, 84% { opacity: 1; }
+  to { transform: rotate(360deg); opacity: 0; }
+}
+.port:has(.chord:not([d=""])) .port-dot { fill: currentColor; }
+.arm.unknown .orbit, .arm.unknown circle.wire { visibility: hidden; }
+.arm.unknown .spoke { opacity: .23; stroke-dasharray: .045 .055; }
+.arm.degraded .live { stroke-dasharray: .035 .018; }
+#detail text { stroke-width: .18em; }
+.joint:is(.waiting,.offline) > circle:first-child { fill: var(--ground); stroke: currentColor; stroke-width: 1px; }
+.joint:is(.waiting,.offline) > circle:nth-child(2):not(.hit) { visibility: hidden; }
+.joint text { font-size: 9px; paint-order: stroke; stroke: var(--ground); stroke-width: 3px; opacity: .7; pointer-events: none; }
+.joint.waiting > circle:first-child, .node-point.waiting { stroke-dasharray: 1 2; opacity: .55; }
+.stale :is(.echo,.seal .nib) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .joint.offline > circle:first-child, .node-point.offline { animation: breathe 3s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rule-nib { animation: rule-nib var(--time) cubic-bezier(.36,0,.32,1) var(--start); }
+  .spiral-arm { animation: quarter-turn var(--time) linear var(--start); }
+  #detail .spin { animation-direction: normal; }
+}
+@keyframes rule-nib {
+  from { opacity: .95; transform: translate(0,0); }
+  to { opacity: .95; transform: translate(var(--dx),var(--dy)); }
+}
+@keyframes quarter-turn {
+  from { opacity: 1; transform: rotate(0); }
+  to { opacity: 1; transform: rotate(90deg); }
+}
+
+#compare.inspecting #ms0 + text { opacity: 0; }
+#probes .sample { fill: currentColor; stroke: none; }
+#probes .gap .sample { fill: var(--ground); stroke: currentColor; r: 2px; }
+#probes .stem { stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; }
+#probes .channel.alert { opacity: .95; }
+#probes .alert .stem { stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  #ms0 + text { transition: opacity .16s; }
+  #probes .stem { transition: stroke-dashoffset .46s ease; }
+  #probes .sample { transition: fill .32s, r .32s; }
+  #sheet:not(.stale) .heartbeats .offline { animation: breathe 3s ease-in-out infinite; }
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=Independent Linkscope panel watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=telegram.json:/etc/linkscope-watchdog/telegram.json
+StateDirectory=linkscope-watchdog
+StateDirectoryMode=0700
+ExecStart=/opt/linkscope-watchdog/linkscope-watchdog --config %d/telegram.json --state /var/lib/linkscope-watchdog/state.json
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

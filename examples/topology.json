@@ -2,10 +2,10 @@
   "nodes": [
     {
       "id": "gz",
-      "name": "广州入口",
-      "place": "广州",
-      "provider": "示例接入",
-      "role": "国内入口",
+      "name": "Guangzhou",
+      "place": "Guangzhou",
+      "provider": "Demo ISP",
+      "role": "Ingress",
       "icon": "router",
       "tone": "mint",
       "kind": "ingress",
@@ -16,10 +16,10 @@
     },
     {
       "id": "sh",
-      "name": "上海入口",
-      "place": "上海",
-      "provider": "示例接入",
-      "role": "国内入口",
+      "name": "Shanghai",
+      "place": "Shanghai",
+      "provider": "Demo ISP",
+      "role": "Ingress",
       "icon": "router",
       "tone": "blue",
       "kind": "ingress",
@@ -30,10 +30,10 @@
     },
     {
       "id": "hk-relay",
-      "name": "香港中转",
-      "place": "香港",
-      "provider": "示例云",
-      "role": "跨境中转",
+      "name": "HK Relay",
+      "place": "Hong Kong",
+      "provider": "Demo Cloud",
+      "role": "Relay",
       "icon": "relay",
       "tone": "mint",
       "kind": "agent",
@@ -44,10 +44,10 @@
     },
     {
       "id": "lax",
-      "name": "洛杉矶中转",
-      "place": "洛杉矶",
-      "provider": "示例云",
-      "role": "跨境中转",
+      "name": "Los Angeles",
+      "place": "Los Angeles",
+      "provider": "Demo Cloud",
+      "role": "Relay",
       "icon": "relay",
       "tone": "blue",
       "kind": "agent",
@@ -58,10 +58,10 @@
     },
     {
       "id": "hk",
-      "name": "香港出口",
-      "place": "香港",
-      "provider": "示例托管",
-      "role": "落地节点",
+      "name": "Hong Kong",
+      "place": "Hong Kong",
+      "provider": "Demo Hosting",
+      "role": "Egress",
       "icon": "globe",
       "tone": "mint",
       "kind": "agent",
@@ -72,10 +72,10 @@
     },
     {
       "id": "jp",
-      "name": "东京出口",
-      "place": "东京",
-      "provider": "示例托管",
-      "role": "落地节点",
+      "name": "Tokyo",
+      "place": "Tokyo",
+      "provider": "Demo Hosting",
+      "role": "Egress",
       "icon": "globe",
       "tone": "violet",
       "kind": "shared",
@@ -86,10 +86,10 @@
     },
     {
       "id": "sjc",
-      "name": "圣何塞出口",
-      "place": "圣何塞",
-      "provider": "示例托管",
-      "role": "落地节点",
+      "name": "San Jose",
+      "place": "San Jose",
+      "provider": "Demo Hosting",
+      "role": "Egress",
       "icon": "globe",
       "tone": "blue",
       "kind": "ping",
@@ -100,10 +100,10 @@
     },
     {
       "id": "sin",
-      "name": "新加坡节点",
-      "place": "新加坡",
-      "provider": "示例云",
-      "role": "独立节点",
+      "name": "Singapore",
+      "place": "Singapore",
+      "provider": "Demo Cloud",
+      "role": "Standalone",
       "icon": "server",
       "tone": "mint",
       "kind": "agent",
@@ -114,10 +114,10 @@
     },
     {
       "id": "fra",
-      "name": "法兰克福节点",
-      "place": "法兰克福",
-      "provider": "示例云",
-      "role": "独立节点",
+      "name": "Frankfurt",
+      "place": "Frankfurt",
+      "provider": "Demo Cloud",
+      "role": "Standalone",
       "icon": "server",
       "tone": "violet",
       "kind": "agent",
@@ -128,10 +128,10 @@
     },
     {
       "id": "tpe",
-      "name": "台北备用节点",
-      "place": "台北",
-      "provider": "示例托管",
-      "role": "独立节点",
+      "name": "Taipei",
+      "place": "Taipei",
+      "provider": "Demo Hosting",
+      "role": "Standalone",
       "icon": "server",
       "tone": "neutral",
       "kind": "agent",
@@ -142,10 +142,10 @@
     },
     {
       "id": "local",
-      "name": "本机探针",
-      "place": "本机",
+      "name": "Local",
+      "place": "Local",
       "provider": "Linux",
-      "role": "独立节点",
+      "role": "Standalone",
       "icon": "server",
       "tone": "mint",
       "kind": "agent",
@@ -162,8 +162,8 @@
       "to": "hk-relay",
       "observer": "hk-relay",
       "mode": "ICMP",
-      "name": "广港互联",
-      "service": "跨区互联",
+      "name": "HK Cloud",
+      "service": "Interconnect",
       "tone": "mint"
     },
     {
@@ -172,8 +172,8 @@
       "to": "hk-relay",
       "observer": "hk-relay",
       "mode": "ICMP",
-      "name": "沪港专线",
-      "service": "专线",
+      "name": "Shanghai — HK",
+      "service": "Private link",
       "tone": "violet"
     },
     {
@@ -182,8 +182,8 @@
       "to": "lax",
       "observer": null,
       "mode": null,
-      "name": "美西直连",
-      "service": "公网",
+      "name": "US Direct",
+      "service": "Internet",
       "tone": "blue"
     },
     {
@@ -192,8 +192,8 @@
       "to": "hk",
       "observer": "hk-relay",
       "mode": "ICMP",
-      "name": "香港本地互联",
-      "service": "区域互联",
+      "name": "HK Exchange",
+      "service": "Exchange",
       "tone": "mint"
     },
     {
@@ -202,8 +202,8 @@
       "to": "jp",
       "observer": "hk-relay",
       "mode": "TCP",
-      "name": "香港至东京",
-      "service": "跨区隧道",
+      "name": "HK — Tokyo",
+      "service": "Tunnel",
       "tone": "violet"
     },
     {
@@ -212,15 +212,15 @@
       "to": "sjc",
       "observer": "lax",
       "mode": "ICMP",
-      "name": "加州互联",
-      "service": "区域互联",
+      "name": "California",
+      "service": "Exchange",
       "tone": "blue"
     }
   ],
   "routes": [
     {
       "id": "hk-main",
-      "name": "香港主线",
+      "name": "Hong Kong",
       "entry": "gz",
       "tail": [
         "gz-hk",
@@ -232,7 +232,7 @@
     },
     {
       "id": "hk-backup",
-      "name": "香港备用",
+      "name": "HK Backup",
       "entry": "gz",
       "tail": [
         "gz-hk",
@@ -244,7 +244,7 @@
     },
     {
       "id": "jp-main",
-      "name": "日本线路",
+      "name": "Tokyo",
       "entry": "sh",
       "tail": [
         "sh-hk",
@@ -256,7 +256,7 @@
     },
     {
       "id": "us-main",
-      "name": "美西中转",
+      "name": "US West",
       "entry": "sh",
       "tail": [
         "sh-la",
@@ -268,7 +268,7 @@
     },
     {
       "id": "us-direct",
-      "name": "美西直连",
+      "name": "US Direct",
       "entry": "sjc",
       "tail": [],
       "tone": "blue",

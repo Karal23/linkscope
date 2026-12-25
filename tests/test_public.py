@@ -31,19 +31,19 @@ class PublicPanel(unittest.TestCase):
         seed.write_text(
             json.dumps(
                 {
-                    "nodes": [{"id": "edge", "name": "入口", "kind": "agent", "address": "192.0.2.82"}],
+                    "nodes": [{"id": "edge", "name": "Entry", "kind": "agent", "address": "192.0.2.82"}],
                     "links": [],
                     "routes": [
                         {
                             "id": "direct",
-                            "name": "直连",
+                            "name": "Direct",
                             "entry": "edge",
                             "tail": [],
                             "test": True,
                             "testProxy": "http://private.example.test:3311",
                             "testUrl": "https://check.example.test/204",
                         },
-                        {"id": "extra", "name": "备用", "entry": "edge", "tail": []},
+                        {"id": "extra", "name": "Backup", "entry": "edge", "tail": []},
                     ],
                 }
             )
@@ -132,6 +132,55 @@ class PublicPanel(unittest.TestCase):
             self.assertEqual(len(paused), 22)
             self.assertTrue(any(p["v"] for p in paused))
 
+    def test_node_expiry_is_an_optional_calendar_date(self):
+        admin = self.login("admin")
+        url = "/api/v1/config"
+        cfg = json.loads(self.request(url, cookie=admin)[2])
+        self.assertNotIn("expiresOn", cfg["nodes"][0])
+        for invalid in ("2027-02-29", "2028-2-9", "20280229", "2028-02-29T00:00:00Z", 20280229, False):
+            with self.subTest(invalid=invalid):
+                cfg["nodes"][0]["expiresOn"] = invalid
+                self.assertEqual(self.request(url, "PUT", cfg, cookie=admin)[0], 400)
+
+        for expiry in ("2028-02-29", "", "2030-06-01", None):
+            cfg["nodes"][0]["expiresOn"] = expiry
+            status, _, saved = self.request(url, "PUT", cfg, cookie=admin)
+            self.assertEqual(status, 200)
+            cfg = json.loads(saved)
+            state = json.loads(self.request("/api/v1/state")[2])
+            node = next(n for n in state["nodes"] if n["id"] == "edge")
+            for row in (cfg["nodes"][0], node):
+                if expiry:
+                    self.assertEqual(row["expiresOn"], expiry)
+                else:
+                    self.assertNotIn("expiresOn", row)
+
+    def test_node_billing_months_are_independent_of_traffic_reset(self):
+        admin = self.login("admin")
+        url = "/api/v1/config"
+        cfg = json.loads(self.request(url, cookie=admin)[2])
+        self.assertNotIn("billingMonths", cfg["nodes"][0])
+        cfg["nodes"][0].update(expiresOn="2031-09-22", resetDay=1, usedGiB=4)
+        for invalid in (0, -1, 1.5, True, "12", 120000):
+            with self.subTest(invalid=invalid):
+                cfg["nodes"][0]["billingMonths"] = invalid
+                self.assertEqual(self.request(url, "PUT", cfg, cookie=admin)[0], 400)
+        for months in (1, 12, 60, None, 3, ""):
+            cfg["nodes"][0]["billingMonths"] = months
+            status, _, saved = self.request(url, "PUT", cfg, cookie=admin)
+            self.assertEqual(status, 200)
+            cfg = json.loads(saved)
+            state = json.loads(self.request("/api/v1/state")[2])
+            node = next(n for n in state["nodes"] if n["id"] == "edge")
+            for row in (cfg["nodes"][0], node):
+                if months:
+                    self.assertEqual(row["billingMonths"], months)
+                else:
+                    self.assertNotIn("billingMonths", row)
+                self.assertEqual(row["expiresOn"], "2031-09-22")
+                self.assertEqual(row["resetDay"], 1)
+                self.assertEqual(row["usedGiB"], 4)
+
     def test_login_roles_logout_reset_and_csrf(self):
         self.assertEqual(self.request("/")[0], 200)
         self.assertEqual(self.request("/admin")[1]["Location"], "/login?next=admin")
@@ -148,7 +197,7 @@ class PublicPanel(unittest.TestCase):
         code, _, raw = self.request("/api/v1/config", cookie=admin)
         self.assertEqual(code, 200)
         cfg = json.loads(raw)
-        cfg["nodes"][0]["name"] = "已修改"
+        cfg["nodes"][0]["name"] = "Updated"
         cfg["nodes"][0]["countryCode"] = "jp"
         self.assertEqual(
             self.request("/api/v1/config", "PUT", cfg, cookie=admin, origin="https://other.example.test")[0],
@@ -175,9 +224,44 @@ class PublicPanel(unittest.TestCase):
             Application(self.state, {"localhost:4186"})
 
     @patch.dict(os.environ, {"LINKSCOPE_FIXED_INGRESS": "zhejiang"})
+    def test_notifications_admin_auth_csrf_secrets_and_revision(self):
+        health = json.loads(self.request("/api/v1/health")[2])
+        self.assertEqual(set(health), {"now", "agents", "lastReport"})
+        self.assertEqual(health["agents"], 1)
+        self.assertIsNone(health["lastReport"])
+        self.assertEqual(self.request("/api/v1/reports", "POST", {"reporter": "edge", "at": now_ms(), "host": {}}, identity="edge")[0], 200)
+        self.assertIsInstance(json.loads(self.request("/api/v1/health")[2])["lastReport"], int)
+        path = "/api/v1/notifications"
+        self.assertEqual(self.request(path)[0], 401)
+        self.assertEqual(self.request("/admin/notifications")[0], 303)
+        viewer, admin = self.login("viewer"), self.login("admin")
+        for target in (path, "/notifications.html", "/admin/notifications"):
+            self.assertEqual(self.request(target, cookie=viewer)[0], 403)
+        self.assertEqual(self.request(path, identity="edge")[0], 401)
+        data = json.loads(self.request(path, cookie=admin)[2])
+        self.assertEqual({target["id"] for target in data["linkTargets"]}, {"peer-fixed-zj-ct-edge", "peer-fixed-zj-cu-edge"})
+        cfg = data["settings"]
+        token = "123456:" + "a" * 35
+        changed = {**cfg, "token": token, "chatId": "12345678", "enabled": True, "mutedLinks": ["peer-fixed-zj-ct-edge"]}
+        self.assertEqual(self.request(path, "PUT", changed, cookie=admin, origin="https://elsewhere.test")[0], 403)
+        code, _, raw = self.request(path, "PUT", changed, cookie=admin)
+        self.assertEqual(code, 200)
+        self.assertNotIn(token, raw.decode())
+        self.assertTrue(json.loads(raw)["settings"]["hasToken"])
+        self.assertEqual(json.loads(raw)["settings"]["mutedLinks"], ["peer-fixed-zj-ct-edge"])
+        self.assertEqual(json.loads(self.request(path, cookie=admin)[2])["settings"]["mutedLinks"], ["peer-fixed-zj-ct-edge"])
+        self.assertEqual(self.request(path, "PUT", changed, cookie=admin)[0], 409)
+        self.assertEqual(self.request(path + "/test", "POST", {}, cookie=viewer)[0], 403)
+        self.assertEqual(self.request(path + "/test", "POST", {}, cookie=admin, origin="https://elsewhere.test")[0], 403)
+        self.assertEqual(self.request(path + "/test", "POST", {}, cookie=admin)[0], 202)
+        self.assertEqual(self.request(path + "/test", "POST", {}, cookie=admin)[0], 429)
+        self.assertNotIn(token, self.request(path, cookie=admin)[2].decode())
+        self.assertNotIn("chatId", self.request("/api/v1/state")[2].decode())
+
+    @patch.dict(os.environ, {"LINKSCOPE_FIXED_INGRESS": "zhejiang"})
     def test_fixed_entries_exist_before_reports_and_ignore_dynamic_sources(self):
-        addr = "8.8.4.4"
-        points = {"peer-fixed-zj-ct": "浙江电信", "peer-fixed-zj-cu": "浙江联通"}
+        addr = "198.51.100.77"
+        points = {"peer-fixed-zj-ct": "Zhejiang Telecom", "peer-fixed-zj-cu": "Zhejiang Unicom"}
 
         def fixed(frame):
             return {n["id"]: n["name"] for n in frame["nodes"] if n.get("kind") == "reference"}
@@ -212,6 +296,9 @@ class PublicPanel(unittest.TestCase):
         allowed = json.loads(self.request("/api/v1/tasks?reporter=edge", identity="edge")[2])["references"]
         self.assertEqual(set(allowed), {"zj-ct", "zj-cu"})
         self.assertTrue(all(t["mode"] == "ICMP" for t in allowed.values()))
+        self.assertEqual({k: (v["region"], v["provider"]) for k, v in allowed.items()}, {
+            "zj-ct": ("Zhejiang", "Telecom"), "zj-cu": ("Zhejiang", "Unicom")
+        })
 
     @patch.dict(os.environ, {"LINKSCOPE_FIXED_INGRESS": "zhejiang"})
     def test_fixed_reference_preserves_existing_history_and_keeps_carriers_separate(self):
@@ -219,12 +306,15 @@ class PublicPanel(unittest.TestCase):
         old = {"region": "浙江", "provider": "移动", "mode": "ICMP", "latency": 200, "packetLoss": 0}
         with self.db:
             write_sample(self.db, "reference", "edge/zj-cm-icmp", at - 1, old)
+        # Probes finishing a round from the previous task plan still send the old labels.
         values = {
             k: {"region": "浙江", "provider": carrier, "mode": "ICMP", "packetLoss": loss, "latency": latency}
             for k, carrier, loss, latency in (("zj-ct", "电信", 0, 8), ("zj-cu", "联通", 33.33, 12))
         }
         packet = {"reporter": "edge", "at": at, "host": {"up": 0.17, "down": 0.31}, "references": values}
         self.assertEqual(self.request("/api/v1/reports", "POST", packet, identity="edge")[0], 200)
+        mismatch = {**packet, "at": at + 1, "references": {"zj-ct": values["zj-cu"]}}
+        self.assertEqual(self.request("/api/v1/reports", "POST", mismatch, identity="edge")[0], 409)
         self.assertEqual(
             self.request("/api/v1/reports", "POST", {**packet, "reporter": "client"}, identity="client")[0],
             403,
@@ -249,7 +339,8 @@ class PublicPanel(unittest.TestCase):
             {"edge/zj-ct-icmp": 0, "edge/zj-cu-icmp": 33.33},
         )
         url = "/api/v1/history?kind=reference&id=edge%2Fzj-cu-icmp&resolution=samples"
-        self.assertEqual([p["v"]["latency"] for p in json.loads(self.request(url)[2]) if p.get("at")], [12])
+        samples = [p["v"] for p in json.loads(self.request(url)[2]) if p.get("at")]
+        self.assertEqual([(s["latency"], s["region"], s["provider"]) for s in samples], [(12, "Zhejiang", "Unicom")])
         self.assertEqual([p["v"] for p in json.loads(self.request(url + "&metric=loss")[2]) if p.get("at")], [{"loss": 33.33}])
         self.assertEqual(self.request(url + "&metric=tcpLoss")[0], 400)
         with self.db:
@@ -276,6 +367,69 @@ class PublicPanel(unittest.TestCase):
         )
         self.assertTrue(all(not l["measured"] for l in stale["links"]))
         self.assertTrue(all(v is None for v in stale["summaries"]["direct"]["estimates"].values()))
+
+    def test_dials_keep_host_hours_carrier_minutes_and_link_days_separate_from_bars(self):
+        end = now_ms() // 60_000 * 60_000
+        version = config(self.db)[1]["routes"][0]["version"]
+        carrier = "edge/zj-cu-icmp"
+        with self.db:
+            write_sample(self.db, "host", "edge", end - 3_600_000, {"down": 5})
+            write_sample(self.db, "host", "edge", end - 9000, {"up": 4, "down": 8, "cpu": 32})
+            write_sample(self.db, "host", "edge", end, {"up": 2})
+            write_sample(self.db, "reference", carrier, end - DAY, {"latency": 16, "packetLoss": 0})
+            write_sample(self.db, "reference", carrier, end - 1000, {"latency": 8, "packetLoss": 0})
+            write_sample(self.db, "summary", f"direct@{version}", end, {"estimates": {carrier: 8}})
+        base = f"/api/v1/history?resolution=dial&end={end}&"
+        host = base + "kind=host&id=edge&minutes=1440"
+        self.assertEqual(len(json.loads(self.request(host.replace("dial", "averages"))[2])["points"]), 48)
+        points = json.loads(self.request(host)[2])["points"]
+        self.assertEqual(len(points), 24)
+        self.assertEqual([p["v"] for p in points[-3:]], [None, {"down": 5, "up": None}, {"down": 8, "up": 3}])
+        fine = json.loads(self.request(host + "&step=300")[2])
+        self.assertEqual((len(fine["points"]), fine["step"]), (288, 300_000))
+        self.assertEqual(fine["points"][-13]["v"], {"down": 5, "up": None})
+        self.assertIsNone(fine["points"][-2]["v"])
+        self.assertEqual(fine["points"][-1]["v"], {"down": 8, "up": 3})
+        week = base + "kind=reference&id=edge%2Fzj-cu-icmp&minutes=10080"
+        data = json.loads(self.request(week)[2])
+        self.assertEqual((len(data["points"]), data["stats"]["n"]), (1008, 2))
+        self.assertEqual(self.request(week.replace("dial", "bars"))[0], 400)
+        self.assertEqual(self.request(week.replace("kind=reference", "kind=host"))[0], 400)
+        self.assertEqual(self.request(host + "&peer=fake")[0], 400)
+        route = base + f"kind=summary&id=direct&minutes=60&version={version}&carrier=edge%2Fzj-cu-icmp"
+        self.assertEqual(self.request(route + "&peer=fake")[0], 400)
+        points = json.loads(self.request(route)[2])["points"]
+        self.assertEqual((len(points), points[-1]["p50"], points[-1]["p95"]), (60, 8, 8))
+
+    def test_five_minute_dial_averages_successful_rounds_across_the_day(self):
+        end = now_ms() // 60_000 * 60_000
+        with self.db:
+            write_sample(self.db, "link", "hop@2", end, {"latency": 1000})
+            for ago, ms in ((DAY, 500), (300_000, 4), (60_000, 8), (30_000, None), (0, 18)):
+                data = {"latency": ms, "packetLoss": 100 if ms is None else 0}
+                write_sample(self.db, "link", "hop@3", end - ago, data)
+            write_sample(self.db, "reference", "edge/zj-ct-icmp", end, {"latency": None, "packetLoss": 100})
+        base = f"/api/v1/history?resolution=dial&end={end}&minutes=1440&"
+        link = base + "kind=link&id=hop&version=3"
+        dense = json.loads(self.request(link + "&step=300")[2])
+        self.assertEqual((len(dense["points"]), dense["step"], dense["stats"]["avg"]), (288, 300_000, 10))
+        last = dense["points"][-1]
+        self.assertEqual(
+            (last["t"], last["p50"], last["p95"], last["lossSamples"], last["fails"]),
+            (end - 150_000, 13, 18, 3, 1),
+        )
+        default = json.loads(self.request(link)[2])
+        self.assertEqual(len(default["points"]), 144)
+        self.assertNotIn("avg", default["stats"])
+        failed = json.loads(self.request(base + "kind=reference&id=edge%2Fzj-ct-icmp&step=300")[2])
+        self.assertIsNone(failed["stats"]["avg"])
+        for invalid in (
+            link + "&step=60",
+            link.replace("dial", "bars") + "&step=300",
+            link.replace("minutes=1440", "minutes=10080") + "&step=300",
+            link.replace("minutes=1440", "minutes=60") + "&step=300",
+        ):
+            self.assertEqual(self.request(invalid)[0], 400)
 
     def test_independent_collectors_redacted_history_and_retention(self):
         viewer, admin = self.login("viewer"), self.login("admin")
@@ -319,7 +473,12 @@ class PublicPanel(unittest.TestCase):
         self.assertEqual(len({l["id"] for l in peers}), 2)
         self.assertEqual(json.loads(raw)["summaries"]["direct"]["upload"], 4)
         self.assertIn(ip, self.request("/api/v1/state", cookie=admin)[2].decode())
+        with self.db:
+            record_summaries(self.db, {})
+        dial = "/api/v1/history?resolution=dial&minutes=60&kind=summary&id=direct&peer="
         for l in peers:
+            daily = "/api/v1/history?resolution=dial&minutes=1440&step=300&kind=peer&id=" + l["id"]
+            self.assertEqual(json.loads(self.request(daily)[2])["stats"]["avg"], l["reading"]["latency"])
             code, _, points = self.request(
                 "/api/v1/history?" + urlencode({"kind": "peer", "id": l["id"]}), cookie=viewer
             )
@@ -331,6 +490,12 @@ class PublicPanel(unittest.TestCase):
             values = json.loads(self.request("/api/v1/history?" + query, cookie=viewer)[2])
             self.assertEqual(l["reading"]["tcpLoss"], 0)
             self.assertEqual([p["v"] for p in values if p["v"]], [{"tcpLoss": 0}])
+            # Anonymous users can read each direct path by its pseudonym, with no tail or raw IP.
+            code, _, data = self.request(dial + l["id"])
+            self.assertEqual(code, 200)
+            self.assertNotIn(ip, data.decode())
+            self.assertEqual(json.loads(data)["stats"]["p50"], l["reading"]["latency"])
+        self.assertEqual(self.request(dial + "peer-access.home-" + ip + "-edge")[0], 404)
         self.assertEqual(
             self.request("/api/v1/history?kind=peer&id=peer-access.home-" + ip + "-edge", cookie=viewer)[0],
             404,

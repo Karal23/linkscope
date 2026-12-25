@@ -23,6 +23,37 @@ MEASUREMENT_INTERVAL = 30
 REPORT_BATCH_WINDOW = 0.2
 
 
+def virtualization():
+    try:
+        kind = subprocess.check_output(
+            ["systemd-detect-virt"], stderr=subprocess.DEVNULL, text=True, timeout=1
+        ).strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    return kind if kind != "none" and re.fullmatch(r"[a-z0-9_-]{1,32}", kind) else None
+
+
+def activity_counts(proc=Path("/proc")):
+    try:
+        procs = sum(name.isdecimal() for name in os.listdir(proc))
+    except OSError:
+        procs = None
+
+    # Read per-family totals without enumerating individual sockets.
+    counts = dict(procs=procs, tcp=0, udp=0)
+    for suffix in ("", "6"):
+        try:
+            stats = (proc / "net" / f"sockstat{suffix}").read_text()
+        except OSError as exc:
+            if suffix and isinstance(exc, FileNotFoundError):  # IPv4-only kernel
+                break
+            return dict(procs=procs, tcp=None, udp=None)
+        for key in ("tcp", "udp"):
+            match = re.search(rf"^{key.upper()}{suffix}:\s+inuse\s+(\d+)\b", stats, re.MULTILINE)
+            counts[key] = counts[key] + int(match[1]) if match and counts[key] is not None else None
+    return counts
+
+
 class LinuxHost:
     def __init__(self, nic):
         routes = Path("/proc/net/route").read_text().splitlines()[1:]
@@ -35,7 +66,9 @@ class LinuxHost:
         cpuinfo = Path("/proc/cpuinfo").read_text().splitlines()
         self.fixed = dict(
             os=platform.freedesktop_os_release().get("PRETTY_NAME", "Linux"),
+            kernel=platform.release() or None,
             arch=platform.machine(),
+            virt=virtualization(),
             processor=next(
                 (s.partition(":")[2].strip() for s in cpuinfo if s.startswith("model name")),
                 platform.machine(),
@@ -75,6 +108,7 @@ class LinuxHost:
         )
         return dict(
             **self.fixed,
+            **activity_counts(),
             cpu=round(max(0, min(100, 100 * (1 - (idle - old_idle) / delta))), 2) if delta > 0 else None,
             ram=100 * ram / memory["MemTotal"],
             ramUsed=ram / GIB,

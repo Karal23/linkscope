@@ -82,7 +82,7 @@ class AssignmentTests(unittest.TestCase):
         for generation, expected in [(changed["version"], [91]), (original["version"], [182, 812, 900])]:
             pts = history(self.db, "route", "us-main", self.at + 20, 20, 21, generation)
             self.assertEqual([p["v"]["latency"] for p in pts if p["v"]], expected)
-        self.edit(lambda g: g["routes"]["us-main"].update(name="仅改显示名称"))
+        self.edit(lambda g: g["routes"]["us-main"].update(name="New display name"))
         self.assertEqual(self.plan()["routes"]["us-main"]["version"], changed["version"])
         self.edit(lambda g: g["routes"]["us-main"].update(tail=original["links"]))
         self.assertGreater(self.plan()["routes"]["us-main"]["version"], changed["version"])
@@ -95,7 +95,7 @@ class AssignmentTests(unittest.TestCase):
         with self.db:
             write_sample(self.db, "summary", f"hk-main@{v}", self.at, {"estimates": {"gz/zj-cu-icmp": 55}})
         self.edit(lambda g: g["routes"]["hk-main"].update(entry="sh", tail=["sh-hk", "hk-jp"]))
-        self.edit(lambda g: g["nodes"]["hk"].update(address="192.0.2.99", name="改名后"))
+        self.edit(lambda g: g["nodes"]["hk"].update(address="192.0.2.99", name="Renamed"))
         for legacy in (False, True):
             if legacy:
                 with self.db:
@@ -104,11 +104,11 @@ class AssignmentTests(unittest.TestCase):
             cfg = config(self.db)[1]
             archived = tasks.versions(self.db, "route", "hk-main", cfg)[-1]
             entry, segments = tasks.history_segments(self.db, cfg, "hk-main", v)
-            self.assertEqual((entry, archived["entryName"]), ("gz", "广州入口"))
+            self.assertEqual((entry, archived["entryName"]), ("gz", "Guangzhou"))
             self.assertEqual(segments, archived["segments"])
             self.assertEqual([(s["id"], s["version"]) for s in segments], [("gz-hk", v), ("hk-hk", v)])
-            self.assertEqual(segments[-1]["label"], "香港中转 → 香港出口")
-            self.assertEqual(archived["references"], [dict(id="gz/zj-cu-icmp", region="浙江", provider="联通")])
+            self.assertEqual(segments[-1]["label"], "HK Relay → Hong Kong")
+            self.assertEqual(archived["references"], [dict(id="gz/zj-cu-icmp", region="Zhejiang", provider="Unicom")])
             self.assertEqual(set(segments[-1]), {"id", "version", "mode", "label"})
 
     def test_path_specific_proxy_and_probe_direction(self):

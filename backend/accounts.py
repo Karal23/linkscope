@@ -34,15 +34,15 @@ def set_password(db, role, password):
 
 def login(db, data):
     role, password = data.get("role"), data.get("password")
-    check(role in ROLES and isinstance(password, str) and 0 < len(password) <= 128, "账号或密码错误", 401)
-    check(PASSWORD_JOBS.acquire(blocking=False), "登录请求较多，请稍后再试", 429)
+    check(role in ROLES and isinstance(password, str) and 0 < len(password) <= 128, "Incorrect username or password", 401)
+    check(PASSWORD_JOBS.acquire(blocking=False), "Too many sign-in requests. Try again shortly.", 429)
     try:
         row = db.execute("SELECT salt,verifier FROM web_accounts WHERE role=?", (role,)).fetchone()
         try:
             proof = derive(password, row["salt"] if row else bytes(16))
         except UnicodeEncodeError:
-            raise Invalid("账号或密码错误", 401)
-        check(row and hmac.compare_digest(proof, row["verifier"]), "账号或密码错误", 401)
+            raise Invalid("Incorrect username or password", 401)
+        check(row and hmac.compare_digest(proof, row["verifier"]), "Incorrect username or password", 401)
     finally:
         PASSWORD_JOBS.release()
     token = secrets.token_urlsafe(32)
@@ -53,7 +53,7 @@ def login(db, data):
         "INSERT INTO web_sessions SELECT ?,role,? FROM web_accounts WHERE role=? AND verifier=?",
         (hashlib.sha256(token.encode()).digest(), now + SESSION_SECONDS * 1000, role, proof),
     )
-    check(result.rowcount == 1, "请重新登录", 401)
+    check(result.rowcount == 1, "Sign in again", 401)
     return token
 
 

@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -65,6 +66,39 @@ class ControlTransport(unittest.TestCase):
                 thread.join()
 
 
+class HostMetadata(unittest.TestCase):
+    def test_activity_counts_visible_processes_and_inuse_sockets(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root)
+            for name in ("1", "24", "self", "net"):
+                (proc / name).mkdir()
+            (proc / "net/sockstat").write_text("TCP: inuse 3 orphan 1 tw 7 alloc 9\nUDP: inuse 0 mem 2\n")
+            self.assertEqual(agent.activity_counts(proc), dict(procs=2, tcp=3, udp=0))
+            (proc / "net/sockstat6").write_text("TCP6: inuse 2\nUDP6: inuse 1\nUDPLITE6: inuse 3\n")
+            self.assertEqual(agent.activity_counts(proc), dict(procs=2, tcp=5, udp=1))
+
+    def test_missing_activity_counts_are_unknown(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root)
+            (proc / "net").mkdir()
+            (proc / "net/sockstat").write_text("UDP: inuse 4\n")
+            self.assertEqual(agent.activity_counts(proc), dict(procs=0, tcp=None, udp=4))
+            self.assertEqual(agent.activity_counts(proc / "missing"), dict(procs=None, tcp=None, udp=None))
+
+    def test_virtualization_is_optional(self):
+        with patch.object(agent.subprocess, "check_output", return_value="kvm\n") as detect:
+            self.assertEqual(agent.virtualization(), "kvm")
+            for result in (
+                "none\n",
+                "invalid output",
+                FileNotFoundError(),
+                agent.subprocess.CalledProcessError(1, "systemd-detect-virt"),
+                agent.subprocess.TimeoutExpired("systemd-detect-virt", 1),
+            ):
+                detect.side_effect = [result]
+                self.assertIsNone(agent.virtualization())
+
+
 class ProbeSchedule(unittest.TestCase):
     def test_latency_runs_every_thirty_seconds_and_rewired_tasks_start_at_next_poll(self):
         now = 0
@@ -122,8 +156,8 @@ class ProbeSchedule(unittest.TestCase):
 
     def test_probe_reports_only_assigned_reference_points_and_no_peer_addresses(self):
         points = {
-            k: {"mode": "ICMP", "host": k + ".example", "provider": provider, "region": "浙江"}
-            for k, provider in (("zj-ct", "电信"), ("zj-cu", "联通"))
+            k: {"mode": "ICMP", "host": k + ".example", "provider": provider, "region": "Zhejiang"}
+            for k, provider in (("zj-ct", "Telecom"), ("zj-cu", "Unicom"))
         }
         reports = []
         with (
@@ -156,7 +190,7 @@ class ProbeSchedule(unittest.TestCase):
         def post(url, token, packet, **kw):
             packets.append(set(packet["links"]))
             if "removed" in packet["links"]:
-                raise HTTPError(url, 409, "已撤销", {}, None)
+                raise HTTPError(url, 409, "Revoked", {}, None)
 
         with (
             patch.object(agent, "get_tasks", return_value=plan),

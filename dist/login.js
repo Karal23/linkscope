@@ -15,13 +15,16 @@ form.addEventListener('submit', async (event) => {
       body: JSON.stringify(data),
     });
     if (!response.ok) {
-      if (response.status === 429) throw new Error('登录请求较多，请稍后再试');
-      throw new Error(response.status === 401 ? '账号或密码错误' : '登录失败，请稍后重试');
+      error.textContent = response.status === 429 ? 'Too many attempts. Try again later.'
+        : response.status === 401 ? 'Incorrect username or password.'
+        : 'Sign-in failed. Try again.';
+      error.hidden = false;
+      return;
     }
     const admin = data.role === 'admin' && new URLSearchParams(location.search).get('next') === 'admin';
     location.replace(admin ? '/admin' : '/');
-  } catch (err) {
-    error.textContent = err.message;
+  } catch {
+    error.textContent = "Can't reach the server.";
     error.hidden = false;
   } finally {
     button.disabled = false;

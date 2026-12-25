@@ -1,0 +1,106 @@
+#phone-menu-open {
+  position: fixed;
+  right: max(2px, env(safe-area-inset-right));
+  top: calc(max(2px, env(safe-area-inset-top)) + 36px);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: .55;
+}
+#phone-menu-open:hover { opacity: 1; }
+#phone-menu-open svg, #phone-menu-close svg { width: 14px; }
+#panel-status {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  max-width: min(36em, 80vw);
+  padding: .5em;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--ground);
+  color: inherit;
+  pointer-events: none;
+}
+#sheet:empty ~ #panel-status {
+  left: 50%;
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+#phone-menu {
+  position: fixed;
+  inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) auto auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(248px, 90vw);
+  max-height: calc(100dvh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 8px;
+  background: var(--ground);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, currentColor 33%, transparent);
+  line-height: 1.4;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#phone-menu::backdrop { background: transparent; }
+#phone-menu [hidden] { display: none; }
+#phone-menu header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 10px;
+  letter-spacing: .36em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+#phone-menu :is(a, button, summary) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#phone-menu #phone-menu-close { display: grid; place-items: center; width: 36px; height: 36px; }
+#phone-menu :is(a, button, summary):hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+#phone-menu summary::-webkit-details-marker { display: none; }
+#phone-menu summary span { float: right; opacity: .65; }
+#phone-menu hr {
+  margin: 6px 10px;
+  border: 0;
+  border-top: 1px solid currentColor;
+  opacity: .2;
+}
+#phone-menu details div {
+  max-height: 34dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#phone-menu details button { padding-left: 27px; position: relative; }
+#phone-menu [aria-current="true"]::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: calc(50% - 3px);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+#install-help { margin: 0 10px 8px; font-size: 11px; opacity: .8; }

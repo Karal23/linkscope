@@ -15,3 +15,10 @@ tokens/
 /deploy/records/
 /.openai/
 /.claude/
+/target/
+/deploy/backups/
+*.sqlite
+*.sqlite-*
+*.sqlite3.*
+/notifications.json
+/telegram.json

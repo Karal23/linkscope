@@ -8,7 +8,7 @@ from itertools import chain, pairwise
 from statistics import median
 
 import tasks
-from store import DAY, FRESH, GIB, config, now_ms, peer_id, write_sample
+from store import DAY, FRESH, GIB, PRESENCE_DAYS, billing_period, config, local_minute, now_ms, peer_id, write_sample
 
 LATENCY_KINDS = {"link", "route", "reference"}
 LATENCY_FRESH = 45_000
@@ -25,6 +25,8 @@ BASELINE_TTL = 600_000
 BASELINE_REFRESH = 3
 # Detail bars per history span. None draws one bar per measured round.
 BAR_COUNTS = {5: None, 60: 60, 1440: 48}
+# The hour dial advances once a minute. Day and week share the same 10-minute grid.
+DIAL_COUNTS = {60: 60, 1440: 144, 10080: 7 * 144}
 _baselines = {}
 # Only a timed-out attempt counts as a TCP timeout. A successful legacy attempt also proves a response.
 TCP_TIMEOUT = """coalesce(json_extract(body,'$.tcpTimeout'),
@@ -309,11 +311,12 @@ def reported_access(sessions, routes, by_id, viewer_key, lanes, timeout_rates):
     for (raw, entry), (at, source, s, traffic) in sessions.items():
         ip = s["ip"]
         source_id = viewer_peer(raw, viewer_key) if viewer_key else raw
-        displayed_ip = "地址已隐藏" if viewer_key else ip
+        displayed_ip = "Address hidden" if viewer_key else ip
         src = source_nodes.setdefault(
             raw,
             dict(
                 id=source_id,
+                kind="peer",
                 name=s["place"],
                 place=s["place"],
                 provider=s["provider"],
@@ -321,7 +324,7 @@ def reported_access(sessions, routes, by_id, viewer_key, lanes, timeout_rates):
                 source=source,
                 last=at,
                 entries=[],
-                role="接入来源",
+                role="Access source",
                 col=0,
                 icon="globe",
                 tone=by_id[entry]["tone"],
@@ -351,7 +354,7 @@ def reported_access(sessions, routes, by_id, viewer_key, lanes, timeout_rates):
                 "last": at,
                 "reading": reading,
                 "service": s["provider"],
-                "name": "直连落地" if direct else "接入连接",
+                "name": "Direct connection" if direct else "Access link",
                 "via": lanes[(raw, entry)],
                 # Popped once the state is known, so a viewer never receives the raw address.
                 "_series": ("peer", raw + "-" + entry),
@@ -422,7 +425,7 @@ def fixed_access(db, carriers, nodes, routes, latest, timeout_rates, now):
     entries = [n for n in nodes if n["routed"]]
     for carrier, definition in carriers.items():
         source_id = "peer-fixed-" + carrier
-        source_name = definition["region"] + definition["provider"]
+        source_name = definition["region"] + " " + definition["provider"]
         sources.append(
             dict(
                 id=source_id,
@@ -431,7 +434,7 @@ def fixed_access(db, carriers, nodes, routes, latest, timeout_rates, now):
                 provider=definition["provider"],
                 countryCode="CN",
                 kind="reference",
-                role="固定入口",
+                role="Fixed entry",
                 icon="globe",
                 tone="rose",
                 state="reference",
@@ -467,7 +470,7 @@ def fixed_access(db, carriers, nodes, routes, latest, timeout_rates, now):
                     "referenceId": series,
                     "mode": "ICMP",
                     "tone": "rose",
-                    "service": "固定入口反测",
+                    "service": "Fixed entry probe",
                     "name": n["name"] + " → " + source_name,
                     "last": stamp,
                     "pending": stamp is None,
@@ -477,6 +480,42 @@ def fixed_access(db, carriers, nodes, routes, latest, timeout_rates, now):
                 }
             )
     return sources, access_links
+
+
+def daily_availability(db, now):
+    minute = local_minute(now)
+    today = minute // 1440
+    oldest = today - PRESENCE_DAYS + 1
+    received = {
+        (key, day): (last, minutes)
+        for key, day, last, minutes in db.execute(
+            "SELECT id,day,last,minutes FROM presence WHERE kind='host' AND day BETWEEN ? AND ?",
+            (oldest, today),
+        )
+    }
+    # Only count intervals when this source was attached and had started reporting.
+    expected = defaultdict(int)
+    ends = {}
+    for key, first, stop in db.execute(
+        "SELECT id,first,stop FROM monitoring WHERE kind='host' ORDER BY id,first"
+    ):
+        start = max(first, oldest * 1440, ends.get(key, 0))
+        # Count through the latest accepted heartbeat (up to 2 s clock skew),
+        # but never treat the running minute as a miss while awaiting it.
+        last, _ = received.get((key, today), (-1, 0))
+        end = max(minute, last + 1)
+        if stop is not None:
+            end = min(end, stop)
+        if start >= end:
+            continue
+        ends[key] = end
+        for day in range(start // 1440, (end - 1) // 1440 + 1):
+            expected[key, day] += min(end, (day + 1) * 1440) - max(start, day * 1440)
+    result = defaultdict(lambda: [None] * PRESENCE_DAYS)
+    for (key, day), total in expected.items():
+        _, minutes = received.get((key, day), (-1, 0))
+        result[key][day - oldest] = minutes / total
+    return result
 
 
 def snapshot(db, now=None, viewer_key=None):
@@ -500,18 +539,28 @@ def snapshot(db, now=None, viewer_key=None):
             (not carriers, now - 60_000, now + 2000),
         )
     }
-    meters = {r["id"]: r["used"] for r in db.execute("SELECT id,used FROM meter")}
+    meters = {
+        r["id"]: r
+        for r in db.execute("SELECT id,used,period,billing.rx,billing.tx FROM meter LEFT JOIN billing USING(id)")
+    }
     routes = {r["id"]: r for r in cfg["routes"]}
     nodes, links = cfg["nodes"], cfg["links"]
+    availability = daily_availability(db, now)
     for n in nodes:
         key = n["id"]
         n["routed"] = any(r["entry"] == key for r in routes.values())
         at, host = latest.get(("host", key), (None, {}))
         n["last"] = at
-        used = meters.get(key)
+        meter = meters.get(key)
+        used = meter["used"] if meter else None
         n["usedGiB"] = None if used is None else used / GIB
         n["remaining"] = None if used is None or n["quotaGiB"] is None else max(0, n["quotaGiB"] - used / GIB)
         if n["kind"] == "agent":
+            n["availability"] = availability[key]
+            # The first report after a reset advances the counters to the new cycle.
+            current = meter and meter["period"] == billing_period(now, n.get("resetDay"))
+            n["billingDownBytes"] = meter["rx"] if current else None
+            n["billingUpBytes"] = meter["tx"] if current else None
             n["state"] = "waiting" if at is None else "online" if now - at <= FRESH else "offline"
             n["host"] = host
             n["reading"] = host if n["state"] == "online" else {}
@@ -715,11 +764,19 @@ def series_key(db, kind, key, version):
     return key
 
 
-def latency_bar(t, rows, threshold, probed):
+def p95(values):
+    """Nearest-rank percentile of sorted, successful measurements."""
+    return values[math.ceil(len(values) * .95) - 1] if values else None
+
+
+def latency_bar(t, rows, threshold, probed, *, dial=False):
     """One detail bar with raw measurements and the link's quality during the interval."""
     n = len(rows)
     if not n:
-        return {"t": round(t), "n": 0, "status": "gap"}
+        point = {"t": round(t), "n": 0, "status": "gap"}
+        if dial:
+            point.update(p50=None, p95=None, loss=None, lossSamples=0, fails=0)
+        return point
     values = sorted(r["latency"] for r in rows if r["latency"] is not None)
     losses = [r["loss"] for r in rows if r["loss"] is not None]
     loss = round(sum(losses) / len(losses), 2) if losses else None
@@ -744,7 +801,7 @@ def latency_bar(t, rows, threshold, probed):
         status = "amber"
     else:
         status = "mint"
-    return {
+    point = {
         "t": round(t),
         "n": n,
         "p50": median(values) if values else None,
@@ -754,6 +811,9 @@ def latency_bar(t, rows, threshold, probed):
         "high": high,
         "status": status,
     }
+    if dial:
+        point.update(p95=p95(values), lossSamples=len(losses))
+    return point
 
 
 def latency_rows(db, kind, key, start, end, path="$.latency"):
@@ -770,18 +830,23 @@ def latency_rows(db, kind, key, start, end, path="$.latency"):
     return rows
 
 
-def grouped_rounds(rows, start, step, count):
+def grouped_rounds(rows, start, step, count, *, dial=False):
     groups = [[] for _ in range(count)]
+    # A dial uses (start, end] for every bucket, including exact minute ticks.
+    if dial:
+        start += 1
     for r in rows:
         groups[min(count - 1, int((r["at"] - start) // step))].append(r)
     return groups
 
 
-def apply_segment_status(db, route, version, carrier, start, end, count, points):
+def apply_segment_status(db, route, version, carrier, start, end, count, points, *, dial=False, peer=None):
     entry, segments = tasks.history_segments(db, config(db)[1], route, version)
     if not entry or (carrier and not carrier.startswith(entry + "/")):
         return
     series = [("reference", carrier)] if carrier else []
+    if peer:
+        series.append(("peer", peer))
     for segment in segments:
         key = None
         if segment["mode"] and segment["version"] is not None:
@@ -792,7 +857,7 @@ def apply_segment_status(db, route, version, carrier, start, end, count, points)
         rows = latency_rows(db, kind, key, start if count else start - LATENCY_FRESH, end) if key else []
         threshold = elevated_at(latency_baseline(db, kind, key, end)) if rows else None
         if count:
-            groups = grouped_rounds(rows, start, (end - start) / count, count)
+            groups = grouped_rounds(rows, start, (end - start) / count, count, dial=dial)
         else:
             # The five-second sum uses the most recent still-fresh probe round at that instant.
             stamps = [r["at"] for r in rows]
@@ -810,7 +875,26 @@ def apply_segment_status(db, route, version, carrier, start, end, count, points)
                 p["status"] = status
 
 
-def latency_bars(db, kind, key, end, minutes, version=None, carrier=None):
+def peer_estimates(db, route, version, peer, rows, start, end):
+    """Join access RTT to the matching route version at each five-second rollup."""
+    entry, segments = tasks.history_segments(db, config(db)[1], route, version)
+    if not entry or not re.fullmatch(r"peer-(?:access\.[a-z][a-z0-9_-]*-)?[0-9a-f:.]+-" + re.escape(entry), peer):
+        return []
+    readings = latency_rows(db, "peer", peer, start - FRESH, end)
+    times = [r["at"] for r in readings]
+    result = []
+    for row in rows:
+        at = row["at"]
+        i = bisect_right(times, at) - 1
+        if i < 0 or at - times[i] > FRESH:
+            continue
+        ingress = readings[i]["latency"]
+        latency = complete_sum((ingress, row["latency"])) if segments else ingress
+        result.append({"at": at, "latency": latency, "loss": None})
+    return result
+
+
+def latency_bars(db, kind, key, end, minutes, version=None, carrier=None, *, dial=False, peer=None, step_ms=None):
     """Latency history for the detail bars, with the series' own baseline and the window's spread."""
     stored = series_key(db, kind, key, version)
     path = "$.latency"
@@ -819,15 +903,20 @@ def latency_bars(db, kind, key, end, minutes, version=None, carrier=None):
     span = minutes * 60_000
     start = end - span
     rows = latency_rows(db, kind, stored, start, end, path)
-    baseline = latency_baseline(db, kind, stored, end, path)
+    if peer:
+        rows = peer_estimates(db, key, version, peer, rows, start, end)
+        # The stored baseline covers only the tail. Use each segment's own threshold below.
+        baseline = None
+    else:
+        baseline = latency_baseline(db, kind, stored, end, path)
     threshold = elevated_at(baseline)
     probed = kind != "summary"
-    count = BAR_COUNTS[minutes]
+    count = span // step_ms if step_ms else (DIAL_COUNTS if dial else BAR_COUNTS)[minutes]
     if count:
         step = span / count
         groups = [
             (start + (i + 0.5) * step, group)
-            for i, group in enumerate(grouped_rounds(rows, start, step, count))
+            for i, group in enumerate(grouped_rounds(rows, start, step, count, dial=dial))
         ]
     else:
         # One bar per round. Missed rounds become empty bars at the expected cadence.
@@ -851,10 +940,10 @@ def latency_bars(db, kind, key, end, minutes, version=None, carrier=None):
                 groups.append((rows[i]["at"], [rows[i]]))
     values = sorted(r["latency"] for r in rows if r["latency"] is not None)
     losses = [r["loss"] for r in rows if r["loss"] is not None]
-    points = [latency_bar(t, group, threshold, probed) for t, group in groups]
+    points = [latency_bar(t, group, threshold, probed, dial=dial) for t, group in groups]
     if kind == "summary" and rows:
-        apply_segment_status(db, key, version, carrier, start, end, count, points)
-    return {
+        apply_segment_status(db, key, version, carrier, start, end, count, points, dial=dial, peer=peer)
+    result = {
         "start": start,
         "end": end,
         "step": step,
@@ -863,23 +952,26 @@ def latency_bars(db, kind, key, end, minutes, version=None, carrier=None):
         "stats": {
             "n": len(rows),
             "p50": median(values) if values else None,
-            "p95": values[max(0, math.ceil(len(values) * 0.95) - 1)] if values else None,
+            "p95": p95(values),
             "max": values[-1] if values else None,
             "loss": round(sum(losses) / len(losses), 2) if losses else None,
         },
     }
+    if step_ms:
+        result["stats"]["avg"] = sum(values) / len(values) if values else None
+    return result
 
 
-def host_averages(db, key, end):
-    count = BAR_COUNTS[1440]
+def host_averages(db, key, end, *, dial=False, step_ms=None):
+    count = DAY // step_ms if step_ms else (24 if dial else BAR_COUNTS[1440])
     start, step = end - DAY, DAY // count
-    metrics = ("cpu", "ram", "disk", "up", "down")
+    metrics = ("up", "down") if dial else ("cpu", "ram", "disk", "up", "down")
     averages = ", ".join(f"avg(json_extract(body,'$.{m}')) AS {m}" for m in metrics)
     points = [{"t": start + (i * step) + step // 2, "v": None} for i in range(count)]
     for r in db.execute(
         f"""SELECT min(?, (at-?)/?) AS slot, {averages} FROM samples
             WHERE kind='host' AND id=? AND at>? AND at<=? GROUP BY slot""",
-        (count - 1, start, step, key, start, end),
+        (count - 1, start + 1 if dial else start, step, key, start, end),
     ):
         points[r["slot"]]["v"] = {m: r[m] for m in metrics}
     return {"start": start, "end": end, "step": step, "points": points}
@@ -947,18 +1039,26 @@ def record_summaries(db, last_states):
                     now,
                     "host",
                     key,
-                    "心跳恢复" if state == "online" else "心跳中断",
+                    "Heartbeat restored" if state == "online" else "Heartbeat lost",
                     "mint" if state == "online" else "neutral",
                 ),
             )
         last_states[key] = state
     db.execute("DELETE FROM task_history WHERE closed<?", (now - DAY - 300_000,))
+    oldest = local_minute(now) // 1440 - PRESENCE_DAYS + 1
+    db.execute("DELETE FROM presence WHERE day<?", (oldest,))
+    db.execute("DELETE FROM monitoring WHERE stop<=?", (oldest * 1440,))
     db.execute(
         "DELETE FROM latest WHERE kind IN ('peer','access','ingress','reference') AND at<?", (now - DAY,)
     )
+    # Use the (kind, at) index for daily expiry instead of scanning six days of
+    # older link and reference rounds on every five-second rollup.
+    db.execute("DELETE FROM samples WHERE kind IN ('peer','access') AND at<?", (now - DAY,))
     db.execute(
-        "DELETE FROM samples WHERE at<? AND (at<? OR kind IN ('peer','access'))",
-        (now - DAY, now - DAY - 300_000),
+        """DELETE FROM samples WHERE kind IN ('host','host:system','host:simulated','summary','route','ingress')
+           AND at<?""", (now - DAY - 300_000,),
     )
+    db.execute("DELETE FROM samples WHERE at<?", (now - 7 * DAY,))
     db.execute("DELETE FROM web_sessions WHERE expires<=?", (now,))
     db.execute("DELETE FROM events WHERE at<?", (now - DAY - 300_000,))
+    return snap

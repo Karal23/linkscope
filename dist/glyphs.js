@@ -3,6 +3,7 @@
 // Icons and flag tiles shared by the topology board and the admin page.
 window.LinkscopeGlyphs = (() => {
   const paths = {
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
     settings:
       '<path d="M4 6h6m5 0h5M4 12h2m5 0h9M4 18h10m5 0h1"/><circle cx="12.5" cy="6" r="2.5"/><circle cx="8.5" cy="12" r="2.5"/><circle cx="16.5" cy="18" r="2.5"/>',
     shuffle:
@@ -45,6 +46,10 @@ window.LinkscopeGlyphs = (() => {
     swap: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    topology:
+      '<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="18.5" r="2.4"/><circle cx="19" cy="18.5" r="2.4"/><path d="M10.9 7.2 6.2 16.3m6.9-9.1 4.7 9.1M7.4 18.5h9.2"/>',
+    trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5m4-5v5"/>',
   };
   function icon(name) {
     return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
@@ -54,18 +59,18 @@ window.LinkscopeGlyphs = (() => {
       el.innerHTML = icon(el.dataset.icon);
     });
   }
-  const regionNames = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
+  const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
   function country(n) {
     if (n.countryCode) return n.countryCode;
     const place = n.place || '';
     return [
-      ['HK', /香港/],
-      ['TW', /台湾|台北/],
-      ['JP', /日本|东京|大阪/],
-      ['US', /美国|洛杉矶|圣何塞/],
-      ['SG', /新加坡/],
-      ['DE', /德国|法兰克福/],
-      ['CN', /中国|杭州|上海|广州|深圳|成都|南京/],
+      ['HK', /Hong Kong/i],
+      ['TW', /Taiwan|Taipei/i],
+      ['JP', /Japan|Tokyo|Osaka/i],
+      ['US', /\bUSA?\b|United States|Los Angeles|San Jose/i],
+      ['SG', /Singapore/i],
+      ['DE', /Germany|Frankfurt/i],
+      ['CN', /China|Hangzhou|Shanghai|Guangzhou|Shenzhen|Chengdu|Nanjing/i],
     ].find(([, pattern]) => pattern.test(place))?.[0];
   }
   function tileIcon(n) {
