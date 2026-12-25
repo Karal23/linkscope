@@ -8,6 +8,8 @@ EPICYCLE 用圆形表盘展示线路延迟、节点状态和流量。面板和�
 
 ## 圆形总览
 
+[桌面总览](docs/screenshots/overview.png) · [节点详情](docs/screenshots/node.png) · [手机总览](docs/screenshots/mobile-overview.png) · [手机节点](docs/screenshots/mobile-node.png)
+
 大圆沿线路逐段画出测量结果。圆周上的点对应各条路径，鼠标悬停可切换路径，点击可固定。切换线路时指针先回收，抵达新位置后，标题和历史盘一起换到新线路。从节点详情返回时保留已固定的线路。调整窗口大小时，表盘和文字从原进度继续绘制。中心向外的每个关节代表一个节点。悬停关节查看读数，点击进入节点详情。点空白处可取消固定或返回总览。手机上可直接点按，或从右上角「⋯」菜单的 **Routes** 和 **Nodes** 选择线路和节点。
 
 - 每段的圆半径反映该段延迟，同一条路径内共用比例尺，短段保留可点击的最小间距。细圈标出基线，异常时使用断续线。缺测段只留淡虚线，等待上报的节点为空心虚线圈，离线节点带有名称和呼吸圈。各段都有有效延迟时才绘制闭合轨迹并显示合计。
@@ -66,6 +68,8 @@ python3 run_local.py
 本地服务仅监听回环地址。已有配置会保留原来的名称。要查看最新英文示例，可用 `python3 run_local.py --state .local-state/preview-en --port 4187` 在独立目录启动预览。
 
 ## 管理拓扑
+
+[桌面后台](docs/screenshots/admin.png) · [手机后台](docs/screenshots/mobile-admin.png)
 
 打开 **Topology**，用 **Filter** 筛选列表，点「＋」新建。桌面端点搜索图标，再点搜索结果跳转。手机端点列表项后进入编辑页。
 
@@ -156,3 +160,5 @@ python3 tests/rust_agent_http.py
 ```
 
 `rust_server.py` 将原有公网面板用例重放到 Rust HTTP 服务，并验证任务版本、去重和计费。`rust_dashboard.py` 逐字段对照动态接入、浙江双入口和历史盘。`test_interop.py` 对照新旧探针，`rust_agent_http.py` 用两个 Rust 程序验证运行中改链和预览。
+
+面板跨分钟预热、SQLite 临时写入和 HTTPS 探针内存的隔离对照见[本地性能验证](docs/performance.md)。

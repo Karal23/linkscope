@@ -16,6 +16,8 @@ ldd target/release/linkscope-watchdog
 
 将各自的可执行文件复制到对应主机，按 `ldd` 结果安装兼容的运行库（包括 OpenSSL，使用系统 libcurl 构建时还需要 libcurl）。三个程序均可独立运行。无需安装 Rust、Python、Waitress 或独立数据库服务。面板仍需原样复制 `dist/`。独立检查见[通知说明](notifications.md)。
 
+内存较小的探针机建议单独执行 `cargo build --locked --profile probe -p linkscope-agent --features curl/static-curl`，下文安装探针时使用 `target/probe/linkscope-agent`。此构建对探针及其依赖做体积优化，编译耗时可能增加。指定该特性可在已安装系统 libcurl 开发包的构建机上使用随包编译的 libcurl，配合 Linux OpenSSL 按需读取证书目录。系统 libcurl 沿用原信任设置。实际 PSS 还受系统库共享情况影响，见[本地测量](../docs/performance.md)。
+
 ## 从 Python 版本升级
 
 先停止旧面板，按下文备份完整状态目录。保留现有环境文件、服务账户、Nginx 和 `dist/`。将 `linkscope-server` 安装到 `/opt/linkscope/`，替换 `linkscope.service`，执行 `systemctl daemon-reload` 后再启动服务。已有管理员账号可直接使用。面板继续读取原来的 SQLite、`tokens/` 和 `notifications.json`，首次打开旧库时会按原有规则迁移测量版本并补录在线分钟。不要让新旧服务同时写入同一状态目录。回退前先停新服务，恢复备份和原单元。

@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import socket
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,9 @@ from urllib.parse import parse_qs, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from https_fixture import certificates
+
 sys.path.insert(0, str(ROOT / "backend"))
 import server
 import store
@@ -87,7 +89,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class AgentInterop(unittest.TestCase):
     def setUp(self):
-        clean = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        clean = {key: value for key, value in os.environ.items()
+                 if not key.lower().endswith("_proxy") and key not in ("SSL_CERT_DIR", "SSL_CERT_FILE")}
         clean.update(LINKSCOPE_FIXED_INGRESS="zhejiang", LINKSCOPE_ROUTE_TESTS="1")
         self.patch(patch.dict(os.environ, clean, clear=True))
         points = {key: dict(value, host="127.0.0.1") for key, value in tasks.fixed_ingresses().items()}
@@ -218,14 +221,8 @@ class AgentInterop(unittest.TestCase):
         self.assertTrue(self.db.execute("SELECT 1 FROM latest WHERE id='fast@1'").fetchone())
 
     def certificate(self):
-        cert, key = self.state / "cert.pem", self.state / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt",
-                        "ec_paramgen_curve:P-256", "-keyout", key, "-out", cert, "-days", "1",
-                        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"],
-                       check=True, stderr=subprocess.DEVNULL)
-        self.http.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.http.context.load_cert_chain(cert, key)
-        return str(cert)
+        self.http.context = certificates(self.state)
+        return str(self.state / "root.pem")
 
     def test_client_proxy_get_and_tls_handshake(self):
         cert = self.certificate()
@@ -236,29 +233,42 @@ class AgentInterop(unittest.TestCase):
         self.assertEqual(self.http.tunnels, [("127.0.0.1:1", b"")])
 
     def test_direct_https_with_hashed_ca_directory(self):
-        cert = self.certificate()
+        self.certificate()
         trust = self.state / "trust"
-        trust.mkdir()
-        subject_hash = subprocess.check_output(
-            ["openssl", "x509", "-in", cert, "-hash", "-noout"], text=True).strip()
-        (trust / (subject_hash + ".0")).write_bytes(Path(cert).read_bytes())
         self.http.socket = self.http.context.wrap_socket(self.http.socket, server_side=True)
         self.url = self.url.replace("http:", "https:")
         self.once(failed=True, SSL_CERT_DIR=str(self.state))
+        self.once(failed=True, SSL_CERT_DIR=str(trust), SSL_CERT_FILE=str(self.state / "missing"))
         self.assertEqual(self.http.requests, [])
-        reports = self.once(SSL_CERT_DIR=os.pathsep.join([str(trust), "/etc/ssl/certs"]))
+        self.http.drop_ack = "host"
+        reports = self.once(SSL_CERT_DIR=os.pathsep.join(["/etc/ssl/certs", str(trust)]))
         self.assertIn("host", reports[0])
+        self.assertEqual(self.http.requests[0][1:], self.http.requests[1][1:])
         self.assertTrue(any("references" in report for report in reports))
 
+    def test_wrong_https_identity_rejected_before_reporting(self):
+        context = certificates(self.state, "DNS:other.invalid")
+        self.http.socket = context.wrap_socket(self.http.socket, server_side=True)
+        self.url = self.url.replace("http:", "https:")
+        self.once(failed=True, SSL_CERT_DIR=str(self.state / "trust"))
+        self.once(failed=True, SSL_CERT_FILE=str(self.state / "root.pem"))
+        self.assertEqual(self.http.requests, [])
+
     def test_tls_control_over_socks5h(self):
-        cert = self.certificate()
+        self.socks_control(SSL_CERT_FILE=self.certificate())
+
+    def test_tls_control_over_socks5h_with_ca_directory(self):
+        self.certificate()
+        self.socks_control(SSL_CERT_DIR=str(self.state / "trust"))
+
+    def socks_control(self, **trust):
         self.url = f"https://localhost:{self.http.server_port}"
         self.http.app.hosts.add(urlsplit(self.url).netloc)
         with socket.socket() as proxy:
             proxy.bind(("127.0.0.1", 0))
             proxy.listen()
             proxy.settimeout(5)
-            env = dict(os.environ, SSL_CERT_FILE=cert,
+            env = dict(os.environ, **trust,
                        LINKSCOPE_CONTROL_PROXY=f"socks5h://127.0.0.1:{proxy.getsockname()[1]}")
             with subprocess.Popen([*self.command(), "--once"], env=env) as agent:
                 with proxy.accept()[0] as connection:

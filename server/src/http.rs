@@ -42,6 +42,8 @@ struct Panel {
     settings: Settings,
     evaluated_revision: AtomicI64,
     slots: Arc<Semaphore>,
+    history_slots: Arc<Semaphore>,
+    probe_reserve: Arc<Semaphore>,
 }
 
 fn public_authority(origin: &str) -> Result<String> {
@@ -458,7 +460,17 @@ fn has_accounts(db: &Connection) -> Result<bool> {
 }
 
 async fn dispatch(State(panel): State<Arc<Panel>>, request: Request) -> Response {
-    let Ok(slot) = panel.slots.clone().try_acquire_owned() else {
+    // Queued history reads still count towards the public request limit.
+    // Keep a small, bounded reserve for probes and the independent watchdog.
+    let admission = panel.slots.clone().try_acquire_owned().or_else(|full| {
+        match (request.method().as_str(), request.uri().path()) {
+            ("POST", "/api/v1/reports") | ("GET", "/api/v1/tasks" | "/api/v1/health") => {
+                panel.probe_reserve.clone().try_acquire_owned()
+            }
+            _ => Err(full),
+        }
+    });
+    let Ok(slot) = admission else {
         return failure(Error::new(503, "Too many requests"));
     };
     let (parts, body) = request.into_parts();
@@ -468,8 +480,15 @@ async fn dispatch(State(panel): State<Arc<Panel>>, request: Request) -> Response
         Ok(Err(_)) => return failure(Error::new(413, "Invalid request size")),
         Err(_) => return failure(Error::new(408, "Request timeout")),
     };
+    // Let a page fan out its dials without four SQLite readers competing
+    // for the same pages or occupying the workers needed for heartbeats.
+    let history = if parts.uri.path() == "/api/v1/history" {
+        Some(panel.history_slots.clone().acquire_owned().await.unwrap())
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
-        let _slot = slot;
+        let _slots = (slot, history);
         panel.request(parts, bytes).unwrap_or_else(failure)
     })
     .await
@@ -478,7 +497,7 @@ async fn dispatch(State(panel): State<Arc<Panel>>, request: Request) -> Response
 
 fn periodic(
     stop: Arc<AtomicBool>,
-    seconds: u64,
+    delay: impl Fn() -> Duration + Send + 'static,
     mut work: impl FnMut() -> Result<()> + Send + 'static,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
@@ -486,7 +505,7 @@ fn periodic(
             if let Err(e) = work() {
                 eprintln!("Background update failed. {e}");
             }
-            thread::park_timeout(Duration::from_secs(seconds));
+            thread::park_timeout(delay());
         }
     })
 }
@@ -569,29 +588,43 @@ pub async fn serve(args: Args) -> Result<()> {
         settings,
         evaluated_revision: AtomicI64::new(-1),
         slots: Arc::new(Semaphore::new(100)),
+        history_slots: Arc::new(Semaphore::new(2)),
+        probe_reserve: Arc::new(Semaphore::new(8)),
     });
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let stop = Arc::new(AtomicBool::new(false));
     let mut last = HashMap::new();
     let p = panel.clone();
-    let rollup = periodic(stop.clone(), 5, move || {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let snap = dashboard::record_summaries(&tx, &mut last)?;
-        p.settings.evaluate(&tx, &snap, p.origin.as_deref())?;
-        tx.commit()?;
-        p.evaluated_revision
-            .store(snap["revision"].as_i64().unwrap(), Ordering::Release);
-        Ok(())
-    });
+    let rollup = periodic(
+        stop.clone(),
+        || Duration::from_secs(5),
+        move || {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let snap = dashboard::record_summaries(&tx, &mut last)?;
+            p.settings.evaluate(&tx, &snap, p.origin.as_deref())?;
+            tx.commit()?;
+            p.evaluated_revision
+                .store(snap["revision"].as_i64().unwrap(), Ordering::Release);
+            Ok(())
+        },
+    );
     let p = panel.clone();
-    let warm = periodic(stop.clone(), 2, move || p.histories.warm_once(&warmer));
+    let warm = periodic(
+        stop.clone(),
+        dashboard::HistoryCache::next_check,
+        move || p.histories.warm_once(&warmer),
+    );
     let p = panel.clone();
-    let sender = periodic(stop.clone(), 1, move || {
-        p.settings
-            .deliver_one(&mut queue, p.evaluated_revision.load(Ordering::Acquire))?;
-        Ok(())
-    });
+    let sender = periodic(
+        stop.clone(),
+        || Duration::from_secs(1),
+        move || {
+            p.settings
+                .deliver_one(&mut queue, p.evaluated_revision.load(Ordering::Acquire))?;
+            Ok(())
+        },
+    );
     let router = Router::new().fallback(dispatch).with_state(panel);
     println!("EPICYCLE {address}/");
     let result = axum::serve(listener, router)

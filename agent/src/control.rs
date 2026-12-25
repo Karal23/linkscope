@@ -3,7 +3,7 @@ use curl::easy::{Easy, HttpVersion, List};
 use serde_json::{json, Value};
 use std::{
     env, fmt, fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::{Host, Url};
@@ -15,6 +15,51 @@ pub fn configure_ca(request: &mut Easy) -> Result<()> {
     }
     if let Some(paths) = env::var_os("SSL_CERT_DIR") {
         request.capath(paths)?;
+    }
+    Ok(())
+}
+
+// Bundled curl probes for both a PEM bundle and a hashed CA directory. OpenSSL
+// loads the entire bundle eagerly but looks up just the required issuers in
+// the directory. Keep the original bundle for chains only it can validate.
+fn deferred_bundle() -> Option<PathBuf> {
+    let version = curl::Version::get();
+    if !cfg!(target_os = "linux")
+        || !version.vendored()
+        || !version.ssl_version()?.starts_with("OpenSSL/")
+        || env::var_os("SSL_CERT_FILE").is_some()
+    {
+        return None;
+    }
+    // A CONNECT proxy would already have received a request before TLS.
+    if let Ok(proxy) = env::var("LINKSCOPE_CONTROL_PROXY") {
+        if !proxy.is_empty() && !proxy.starts_with("socks") {
+            return None;
+        }
+    } else if ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+        .iter()
+        .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    let ca = openssl_probe::probe();
+    ca.cert_dir?;
+    ca.cert_file
+}
+
+fn use_ca_directory(request: &mut Easy) -> Result<()> {
+    // SAFETY: the handle is exclusively borrowed. CURLOPT_CAINFO takes a
+    // nullable char pointer; null clears only CAINFO, leaving CAPATH and both
+    // peer and hostname verification intact. Easy::cainfo accepts paths only.
+    let code = unsafe {
+        curl_sys::curl_easy_setopt(
+            request.raw(),
+            curl_sys::CURLOPT_CAINFO,
+            std::ptr::null::<libc::c_char>(),
+        )
+    };
+    if code != curl_sys::CURLE_OK {
+        return Err(curl::Error::new(code).into());
     }
     Ok(())
 }
@@ -52,6 +97,7 @@ impl std::error::Error for Rejected {}
 
 pub struct Panel {
     handle: Easy,
+    deferred_bundle: Option<PathBuf>,
     endpoint: String,
     reporter: String,
     token: String,
@@ -64,6 +110,7 @@ impl Panel {
         let url = control_url(url)?;
         Ok(Self {
             handle: Easy::new(),
+            deferred_bundle: (url.scheme() == "https").then(deferred_bundle).flatten(),
             endpoint: format!("{}/api/v1/", url.as_str().trim_end_matches('/')),
             reporter: reporter.to_owned(),
             token: token.to_owned(),
@@ -109,6 +156,9 @@ impl Panel {
         request.useragent("linkscope-agent/2")?;
         if url.scheme() == "https" {
             configure_ca(request)?;
+            if self.deferred_bundle.is_some() {
+                use_ca_directory(request)?;
+            }
             if let Ok(proxy) = env::var("LINKSCOPE_CONTROL_PROXY") {
                 request.proxy(&proxy)?;
                 request.noproxy("")?;
@@ -130,7 +180,8 @@ impl Panel {
         request.http_headers(headers)?;
         // Replaying the same timestamp and bytes allows deduplication after a lost receipt.
         let mut data = Vec::new();
-        for attempt in 0..2 {
+        let mut replayed = false;
+        loop {
             data.clear();
             let result = {
                 let mut transfer = request.transfer();
@@ -142,13 +193,24 @@ impl Panel {
             };
             match result {
                 Err(e)
-                    if attempt == 0
+                    if self.deferred_bundle.is_some()
+                        && (e.is_peer_failed_verification() || e.is_ssl_cacert_badfile())
+                        && request.request_size()? == 0 =>
+                {
+                    // No HTTP bytes sent. Restore curl's full original trust
+                    // settings once and retain them for future reconnects.
+                    request.cainfo(self.deferred_bundle.take().unwrap())?;
+                    continue;
+                }
+                Err(e)
+                    if !replayed
                         && (e.is_recv_error()
                             || e.is_send_error()
                             || e.is_partial_file()
                             || e.is_got_nothing()) =>
                 {
-                    continue
+                    replayed = true;
+                    continue;
                 }
                 _ => result?,
             }

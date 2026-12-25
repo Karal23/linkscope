@@ -154,6 +154,18 @@ class Local(ServerCase):
         packet = dict(reporter=identity, at=self.at + offset, **fields)
         return self.api(f"reports?tasks=1&known={known}", "POST", packet, identity=identity, expected=expected)
 
+    def test_full_history_queue_keeps_probe_and_health_access(self):
+        # Wait for each request to be admitted without timing a slow query.
+        for _ in range(100):
+            conn = self.enterContext(socket.create_connection(("127.0.0.1", self.http.port), timeout=3))
+            conn.sendall((f"GET /api/v1/history HTTP/1.1\r\nHost: {self.host}\r\n"
+                          "Content-Length: 1\r\nExpect: 100-continue\r\n\r\n").encode())
+            self.assertIn(b"100 Continue", conn.recv(128))
+        self.api("state", expected=503)
+        self.assertIn("tasks", self.report("local", 0, host={"cpu": 5}))
+        self.assertIn("planTag", self.api("tasks?reporter=local&source=system", identity="local"))
+        self.assertEqual(self.api("health")["lastReport"], self.at)
+
     def test_concurrent_retries_and_config_writes(self):
         cfg = self.api("config")
         packet = dict(reporter="local", at=self.at, host=dict(boot=123, nic="eth0", txBytes=8000, rxBytes=6000))

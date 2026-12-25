@@ -120,9 +120,12 @@ class DashboardCompatibility(rust_server.ServerCase):
                 self.assertTrue(frame["links"][1]["via"])
 
             cases = [
+                dict(kind="host", id="hk-relay", minutes=1440),
                 dict(kind="host", id="hk-relay", minutes=1440, resolution="averages"),
                 dict(kind="host", id="hk-relay", minutes=1440, resolution="dial", step=300),
                 dict(kind="link", id="hk-jp", minutes=5, resolution="samples", metric="tcpLoss"),
+                dict(kind="link", id="hk-jp", minutes=60, metric="tcpLoss"),
+                dict(kind="reference", id="sh/zj-cu-icmp", minutes=1440, metric="loss"),
                 dict(kind="link", id="gz-hk", minutes=5, resolution="bars"),
                 dict(kind="link", id="hk-jp", minutes=10080, resolution="dial"),
                 dict(kind="reference", id="sh/zj-cu-icmp", minutes=5, resolution="bars"),

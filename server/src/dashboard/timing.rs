@@ -1,5 +1,8 @@
 //! Latency baselines, per-round quality and the detail bars shared by the dials.
-use super::{history::Series, id, text, LATENCY_FRESH};
+use super::{
+    history::{window::Windows, Series},
+    id, text, LATENCY_FRESH,
+};
 use crate::{
     store::{config, DAY, FRESH},
     tasks, Result,
@@ -189,6 +192,7 @@ fn latency_rows(
     start: i64,
     end: i64,
     path: &str,
+    day: Option<(&Windows, &Series)>,
 ) -> Result<Vec<Round>> {
     let regional =
         kind == "reference" && (key.ends_with("/zj-ct-icmp") || key.ends_with("/zj-cu-icmp"));
@@ -199,15 +203,32 @@ fn latency_rows(
     } else {
         format!("coalesce({ICMP_LOSS},{TCP_TIMEOUT})")
     };
-    let mut stmt = db.prepare(&format!(
-        "SELECT at,json_extract(body,?),{loss} FROM samples
+    let mut rounds = if let Some((windows, series)) = day {
+        windows.with_rows(
+            db,
+            series,
+            key,
+            end,
+            &format!("json_extract(body,'$.latency'),{loss}"),
+            |rows| {
+                Ok(rows
+                    .iter()
+                    .map(|r| Round::new(r.at, r.values[0], r.values[1]))
+                    .collect::<Vec<_>>())
+            },
+        )?
+    } else {
+        let mut stmt = db.prepare(&format!(
+            "SELECT at,json_extract(body,?),{loss} FROM samples
         WHERE kind=? AND id=? AND at>? AND at<=? ORDER BY at"
-    ))?;
-    let mut rounds = stmt
-        .query_map(params![path, kind, key, start, end], |r| {
-            Ok(Round::new(r.get(0)?, r.get(1)?, r.get(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        ))?;
+        let output = stmt
+            .query_map(params![path, kind, key, start, end], |r| {
+                Ok(Round::new(r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        output
+    };
     if regional {
         loss_alerts(db, key, &mut rounds)?;
     }
@@ -434,7 +455,7 @@ impl Grid {
             let mut rows = Vec::new();
             let mut threshold = None;
             if let Some(key) = key {
-                rows = latency_rows(db, kind, &key, start, self.end, "$.latency")?;
+                rows = latency_rows(db, kind, &key, start, self.end, "$.latency", None)?;
                 if !rows.is_empty() {
                     threshold = elevated_at(baselines.get(kind, &key, "$.latency")?);
                 }
@@ -491,7 +512,7 @@ fn peer_estimates(
         rows.clear();
         return Ok(());
     }
-    let access = latency_rows(db, "peer", peer, start - FRESH, end, "$.latency")?;
+    let access = latency_rows(db, "peer", peer, start - FRESH, end, "$.latency", None)?;
     rows.retain_mut(|row| {
         let i = access.partition_point(|v| v.at <= row.at);
         if i == 0 || row.at - access[i - 1].at > FRESH {
@@ -577,7 +598,12 @@ impl Serialize for Points<'_> {
     }
 }
 
-pub(super) fn bars(db: &Connection, s: &Series, end: i64) -> Result<Vec<u8>> {
+pub(super) fn bars(
+    db: &Connection,
+    s: &Series,
+    end: i64,
+    windows: Option<&Windows>,
+) -> Result<Vec<u8>> {
     let stored = s.stored(db)?;
     let start = end - s.minutes * 60_000;
     let summary = s.kind == "summary";
@@ -588,7 +614,10 @@ pub(super) fn bars(db: &Connection, s: &Series, end: i64) -> Result<Vec<u8>> {
     } else {
         "$.latency".into()
     };
-    let mut rows = latency_rows(db, &s.kind, &stored, start, end, &path)?;
+    let day = windows
+        .filter(|_| s.minutes == 1440 && matches!(s.kind.as_str(), "link" | "reference"))
+        .map(|w| (w, s));
+    let mut rows = latency_rows(db, &s.kind, &stored, start, end, &path, day)?;
     let (entry, segments) = if summary && !rows.is_empty() {
         tasks::history_segments(db, &config(db)?.1, &s.key, s.version)?
     } else {

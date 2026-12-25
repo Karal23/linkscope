@@ -742,8 +742,10 @@ dependencies = [
  "anyhow",
  "clap",
  "curl",
+ "curl-sys",
  "fastrand",
  "libc",
+ "openssl-probe",
  "serde_json",
  "url",
 ]
